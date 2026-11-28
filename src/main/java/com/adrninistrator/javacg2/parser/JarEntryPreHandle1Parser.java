@@ -2,6 +2,7 @@ package com.adrninistrator.javacg2.parser;
 
 import com.adrninistrator.javacg2.common.JavaCG2CommonNameConstants;
 import com.adrninistrator.javacg2.common.JavaCG2Constants;
+import com.adrninistrator.javacg2.common.SpringAnnotationConstants;
 import com.adrninistrator.javacg2.conf.JavaCG2ConfInfo;
 import com.adrninistrator.javacg2.dto.inputoutput.JavaCG2InputAndOutput;
 import com.adrninistrator.javacg2.dto.jar.ClassAndJarNum;
@@ -11,11 +12,16 @@ import com.adrninistrator.javacg2.extensions.manager.ExtensionsManager;
 import com.adrninistrator.javacg2.spring.SpringDefineAopHandler;
 import com.adrninistrator.javacg2.spring.SpringDefineBeanHandler;
 import com.adrninistrator.javacg2.spring.SpringDefineComponentScanHandler;
+import com.adrninistrator.javacg2.spring.UseSpringBeanByAnnotationHandler;
+import com.adrninistrator.javacg2.util.JavaCG2AnnotationUtil;
 import com.adrninistrator.javacg2.util.JavaCG2ByteCodeUtil;
 import com.adrninistrator.javacg2.util.JavaCG2ClassMethodUtil;
 import com.adrninistrator.javacg2.util.JavaCG2JarUtil;
+import com.adrninistrator.javacg2.util.JavaCG2SpringUtil;
 import com.adrninistrator.javacg2.util.JavaCG2Util;
 import net.lingala.zip4j.io.inputstream.ZipInputStream;
+import org.apache.bcel.classfile.AnnotationEntry;
+import org.apache.bcel.classfile.Code;
 import org.apache.bcel.classfile.JavaClass;
 import org.apache.bcel.classfile.Method;
 import org.apache.commons.lang3.ArrayUtils;
@@ -27,6 +33,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -34,7 +42,10 @@ import java.util.Set;
 /**
  * @author adrninistrator
  * @date 2022/9/14
- * @description: 解析jar文件中的文件，第一次预处理
+ * @description: 解析jar文件中的文件，预处理
+ * <p>
+ * 2026-10-08起，原第二次预处理不再重新遍历jar文件，其需要的每个class文件的信息在当前类遍历jar文件时记录（PreHandleClassInfo），
+ * 遍历结束后由JarEntryPreHandle2Parser统一处理，jar文件的遍历次数从3次减少到2次（预处理、正式处理）
  */
 public class JarEntryPreHandle1Parser extends AbstractJarEntryParser {
 
@@ -69,11 +80,56 @@ public class JarEntryPreHandle1Parser extends AbstractJarEntryParser {
 
     private SpringDefineAopHandler springDefineAopHandler;
 
+    private UseSpringBeanByAnnotationHandler useSpringBeanByAnnotationHandler;
+
+    /*
+        预处理过程中记录的class文件信息列表，顺序与处理jar文件中文件的顺序一致
+        遍历结束后由JarEntryPreHandle2Parser处理
+     */
+    private List<PreHandleClassInfo> preHandleClassInfoList = new ArrayList<>(1000);
+
+    /*
+        预处理过程中记录的每个class文件的信息列表（文件路径、jar序号、jar文件名、类名、处理成本），顺序与class文件处理顺序一致
+        （module-info、需要忽略的类不计入；需要忽略的类在正式处理阶段同样会被跳过）
+        供并行解析分片使用，使并行解析不需要再执行一遍预扫描遍历jar文件（预处理被跳过的模式仍需要预扫描）
+     */
+    private List<PreHandleClassEntryInfo> classEntryInfoList = new ArrayList<>(1000);
+
+    /*
+        注解类名 -> 该注解类上标注的注解类名集合（均使用完整类名）
+        用于识别自定义注解通过元注解继承Spring Component注解的情况
+     */
+    private final Map<String, Set<String>> annotationTypeParentsMap = new HashMap<>(100);
+
+    /*
+        类及其类上注解信息，用于元注解解析
+        仅记录有注解的类，预处理遍历结束后统一处理
+     */
+    private final List<PreHandleSpringClassInfo> springClassInfoList = new ArrayList<>(1000);
+
     public JarEntryPreHandle1Parser(JavaCG2InputAndOutput javaCG2InputAndOutput, boolean onlyOneJar) {
         super(javaCG2InputAndOutput, onlyOneJar);
         JavaCG2ConfInfo javaCG2ConfInfo = javaCG2InputAndOutput.getJavaCG2ConfInfo();
         parseJarCompatibilityMode = javaCG2ConfInfo.isParseJarCompatibilityMode();
         parseOnlyClassMode = javaCG2ConfInfo.isParseOnlyClassMode();
+    }
+
+    @Override
+    public boolean parse(String jarFilePath) {
+        if (!super.parse(jarFilePath)) {
+            return false;
+        }
+        try {
+            if (springDefineBeanHandler == null) {
+                return true;
+            }
+            // 第一遍预处理完成后，注解类的元注解信息已收集完整，统一处理通过元注解定义的Spring Bean
+            return springDefineBeanHandler.recordMetaComponentInfo(springClassInfoList, annotationTypeParentsMap);
+        } finally {
+            // 处理完毕后清空，释放内存
+            springClassInfoList.clear();
+            annotationTypeParentsMap.clear();
+        }
     }
 
     @Override
@@ -130,7 +186,17 @@ public class JarEntryPreHandle1Parser extends AbstractJarEntryParser {
     @Override
     protected boolean handleClassEntry(JavaClass javaClass, String jarEntryPath) {
         String className = javaClass.getClassName();
-        if (javaCG2ElManager.checkIgnoreParseClass(className)) {
+        boolean ignoredClass = javaCG2ElManager.checkIgnoreParseClass(className);
+
+        /*
+            记录当前class文件的信息，供并行解析分片使用（module-info不计入，与并行预扫描的枚举规则一致；
+            需要忽略的类不计入——正式处理阶段同样会跳过，且不会参与重复类的判定）
+         */
+        if (!ignoredClass && !JavaCG2Constants.MODULE_INFO_CLASS.equals(jarEntryPath) && !jarEntryPath.endsWith(JavaCG2Constants.MODULE_INFO_CLASS_SUFFIX)) {
+            classEntryInfoList.add(new PreHandleClassEntryInfo(jarEntryPath, lastJarNum, lastJarFileName, className, genClassFileCost(javaClass)));
+        }
+
+        if (ignoredClass) {
             logger.debug("跳过解析类 {}", className);
             return true;
         }
@@ -139,8 +205,17 @@ public class JarEntryPreHandle1Parser extends AbstractJarEntryParser {
         classAndJarNum.put(javaClass.getClassName(), lastJarNum);
 
         if (javaClass.isInterface()) {
+            if (javaClass.isAnnotation()) {
+                // 注解类本身不做接口/类的预处理，但需要记录其元注解，供自定义注解识别Spring Component使用
+                recordAnnotationTypeParents(javaClass);
+                return true;
+            }
+
             // 对一个接口进行预处理
             preHandle1Interface(javaClass);
+
+            // 记录接口的信息，供第二次预处理使用
+            recordPreHandleClassInfo(javaClass, JavaCG2ByteCodeUtil.genInterfaceMethodWithArgTypes(javaClass.getMethods()));
             return true;
         }
 
@@ -155,7 +230,85 @@ public class JarEntryPreHandle1Parser extends AbstractJarEntryParser {
         springDefineComponentScanHandler.recordSpringInfo(javaClass);
         // 处理通过注解定义的Spring AOP信息
         springDefineAopHandler.recordSpringInfo(javaClass);
+        // 记录类及其类上注解信息，供元注解解析使用（直接注解的Spring Bean已在上方记录）
+        recordSpringClassInfo(javaClass);
+
+        /*
+            记录类中带有Spring相关注解的字段信息，原在第二次预处理中执行
+            仅依赖当前类的信息，不依赖其他类的预处理结果，可在当前类执行
+         */
+        useSpringBeanByAnnotationHandler.recordClassFieldsWithSpringAnnotation(javaClass);
+
+        // 记录类的信息，供第二次预处理使用
+        recordPreHandleClassInfo(javaClass, JavaCG2ByteCodeUtil.genExtendsClassMethodWithArgTypes(javaClass.getMethods()));
         return true;
+    }
+
+    // 记录注解类的元注解信息
+    private void recordAnnotationTypeParents(JavaClass javaClass) {
+        AnnotationEntry[] annotationEntries = javaClass.getAnnotationEntries();
+        if (annotationEntries == null || annotationEntries.length == 0) {
+            return;
+        }
+        Set<String> parentSet = new HashSet<>(annotationEntries.length);
+        for (AnnotationEntry annotationEntry : annotationEntries) {
+            parentSet.add(JavaCG2SpringUtil.typeSignatureToClassName(annotationEntry.getAnnotationType()));
+        }
+        annotationTypeParentsMap.put(javaClass.getClassName(), parentSet);
+    }
+
+    // 记录类及其类上注解信息，供元注解解析使用
+    private void recordSpringClassInfo(JavaClass javaClass) {
+        AnnotationEntry[] annotationEntries = javaClass.getAnnotationEntries();
+        if (annotationEntries == null || annotationEntries.length == 0) {
+            return;
+        }
+        List<PreHandleSpringAnnotationInfo> annotationInfoList = new ArrayList<>(annotationEntries.length);
+        for (AnnotationEntry annotationEntry : annotationEntries) {
+            String annotationType = annotationEntry.getAnnotationType();
+            String value = null;
+            try {
+                value = JavaCG2AnnotationUtil.getAnnotationAttributeStringValue(annotationEntry, SpringAnnotationConstants.ANNOTATION_ATTRIBUTE_VALUE);
+            } catch (Exception e) {
+                // value属性不是String/Class类型，忽略
+                logger.debug("获取注解value属性值失败 {} {}", annotationType, e.getMessage());
+            }
+            annotationInfoList.add(new PreHandleSpringAnnotationInfo(annotationType, JavaCG2SpringUtil.typeSignatureToClassName(annotationType), value));
+        }
+        springClassInfoList.add(new PreHandleSpringClassInfo(javaClass.getClassName(), annotationInfoList));
+    }
+
+    // 生成当前class文件的处理成本（方法代码总长度），用于并行解析分片时按成本均衡
+    private int genClassFileCost(JavaClass javaClass) {
+        int cost = 0;
+        for (Method method : javaClass.getMethods()) {
+            Code code = method.getCode();
+            if (code != null && code.getCode() != null) {
+                cost += code.getCode().length;
+            }
+        }
+        return cost;
+    }
+
+    // 获取预处理过程中记录的每个class文件的信息列表，顺序与class文件处理顺序一致
+    public List<PreHandleClassEntryInfo> getClassEntryInfoList() {
+        return classEntryInfoList;
+    }
+
+    // 记录class文件的信息，供第二次预处理使用
+    private void recordPreHandleClassInfo(JavaClass javaClass, Map<MethodArgReturnTypes, Integer> methodArgReturnTypesMap) {
+        preHandleClassInfoList.add(new PreHandleClassInfo(javaClass.getClassName(), javaClass.isClass(), javaClass.getAccessFlags(),
+                javaClass.getSuperclassName(), javaClass.getInterfaceNames(), methodArgReturnTypesMap));
+    }
+
+    // 获取预处理过程中记录的class文件信息列表
+    public List<PreHandleClassInfo> getPreHandleClassInfoList() {
+        return preHandleClassInfoList;
+    }
+
+    // 清空预处理过程中记录的class文件信息列表（第二次预处理处理后调用，释放内存）
+    public void clearPreHandleClassInfoList() {
+        preHandleClassInfoList = null;
     }
 
     // 对一个接口进行预处理
@@ -301,5 +454,10 @@ public class JarEntryPreHandle1Parser extends AbstractJarEntryParser {
 
     public void setSpringDefineAopHandler(SpringDefineAopHandler springDefineAopHandler) {
         this.springDefineAopHandler = springDefineAopHandler;
+    }
+
+    // 设置处理通过注解使用Spring Bean的信息的处理类
+    public void setUseSpringBeanByAnnotationHandler(UseSpringBeanByAnnotationHandler useSpringBeanByAnnotationHandler) {
+        this.useSpringBeanByAnnotationHandler = useSpringBeanByAnnotationHandler;
     }
 }

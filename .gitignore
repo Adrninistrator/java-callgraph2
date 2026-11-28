@@ -9,6 +9,10 @@ out/
 .classpath
 jar_output_dir/
 log_javacg2/
+javacg2_bench_out*/
+CLAUDE.md
+.claude/
 runlocal/
 config_local/
 prompt/
+unittest_runlocal.gradle

@@ -20,9 +20,8 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 
 /**
  * @author adrninistrator
@@ -34,11 +33,11 @@ public class MethodCodeInstructionHandler {
     private static final Logger logger = LoggerFactory.getLogger(MethodCodeInstructionHandler.class);
 
     /*
-     * The 'WIDE' instruction is used in the byte code to allow 16-bit wide indices for local variables. This opcode
-     * precedes an 'ILOAD', e.g.. The opcode immediately following takes an extra byte which is combined with the following
-     * byte to form a 16-bit value.
+        WIDE指令前缀标志（原为静态变量，参考BCEL的Utility类，存在与BCEL相同的线程安全问题：
+        并行解析时会被多个分片解析线程并发读写，导致指令解析错误）
+        现使用数组保存并在方法调用间传递，数组第0个元素为WIDE指令前缀标志，每次解析方法代码时创建，线程之间不共享
      */
-    private static boolean wide;
+    private static final int WIDE_FLAG_INDEX = 0;
 
     /**
      * 根据以下方法修改
@@ -55,39 +54,39 @@ public class MethodCodeInstructionHandler {
         return codeToString(code.getCode(), method.getConstantPool());
     }
 
-    private static String genCodeString(List<MethodCodeInstruction> methodCodeInstructionList, Map<Integer, Integer> instructionOffsetSeqMap) {
-        StringBuilder stringBuilder = new StringBuilder();
+    private static String genCodeString(List<MethodCodeInstruction> methodCodeInstructionList, int[] seqByOffset) {
+        StringBuilder stringBuilder = new StringBuilder(methodCodeInstructionList.size() * 16);
         for (MethodCodeInstruction methodCodeInstruction : methodCodeInstructionList) {
-            int seq = instructionOffsetSeqMap.get(methodCodeInstruction.getOffset());
+            int seq = seqByOffset[methodCodeInstruction.getOffset()];
             stringBuilder.append(seq).append("\t").append(methodCodeInstruction.getInstructionName());
             if (methodCodeInstruction instanceof MethodCodeInstructionArg) {
                 MethodCodeInstructionArg methodCodeInstructionArg = (MethodCodeInstructionArg) methodCodeInstruction;
                 stringBuilder.append("\t").append(methodCodeInstructionArg.getArg());
             } else if (methodCodeInstruction instanceof MethodCodeInstructionJump) {
                 MethodCodeInstructionJump methodCodeInstructionJump = (MethodCodeInstructionJump) methodCodeInstruction;
-                int jumpSeq = instructionOffsetSeqMap.get(methodCodeInstructionJump.getTargetOffset());
+                int jumpSeq = getSeqByOffset(seqByOffset, methodCodeInstructionJump.getTargetOffset());
                 stringBuilder.append("\t").append(jumpSeq);
             } else if (methodCodeInstruction instanceof MethodCodeInstructionLookupSwitch) {
                 MethodCodeInstructionLookupSwitch methodCodeInstructionLookupSwitch = (MethodCodeInstructionLookupSwitch) methodCodeInstruction;
-                int defaultJumpSeq = instructionOffsetSeqMap.get(methodCodeInstructionLookupSwitch.getDefaultTargetOffset());
+                int defaultJumpSeq = getSeqByOffset(seqByOffset, methodCodeInstructionLookupSwitch.getDefaultTargetOffset());
                 stringBuilder.append("\t").append("(").append(defaultJumpSeq).append(")")
                         .append("\t").append("(").append(methodCodeInstructionLookupSwitch.getPairsNum()).append(")")
                         .append("\t{");
                 List<MethodCodeInstructionLookupSwitchJump> jumpList = methodCodeInstructionLookupSwitch.getJumpList();
                 for (MethodCodeInstructionLookupSwitchJump lookupSwitchJump : jumpList) {
-                    int jumpSeq = instructionOffsetSeqMap.get(lookupSwitchJump.getTargetOffset());
+                    int jumpSeq = getSeqByOffset(seqByOffset, lookupSwitchJump.getTargetOffset());
                     stringBuilder.append("(").append(lookupSwitchJump.getIndex()).append(",").append(jumpSeq).append(")");
                 }
                 stringBuilder.append("}");
             } else if (methodCodeInstruction instanceof MethodCodeInstructionTableSwitch) {
                 MethodCodeInstructionTableSwitch codeInstructionTableSwitch = (MethodCodeInstructionTableSwitch) methodCodeInstruction;
-                int defaultJumpSeq = instructionOffsetSeqMap.get(codeInstructionTableSwitch.getDefaultTargetOffset());
+                int defaultJumpSeq = getSeqByOffset(seqByOffset, codeInstructionTableSwitch.getDefaultTargetOffset());
                 stringBuilder.append("\t").append("(").append(defaultJumpSeq).append(")")
                         .append("\t").append("(").append(codeInstructionTableSwitch.getLow()).append(",").append(codeInstructionTableSwitch.getHigh()).append(")")
                         .append("\t{");
                 List<Integer> jumpTargetOffsetList = codeInstructionTableSwitch.getJumpTargetOffsetList();
                 for (Integer jumpTargetOffset : jumpTargetOffsetList) {
-                    int jumpSeq = instructionOffsetSeqMap.get(jumpTargetOffset);
+                    int jumpSeq = getSeqByOffset(seqByOffset, jumpTargetOffset);
                     stringBuilder.append("(").append(jumpSeq).append(")");
                 }
             }
@@ -96,25 +95,40 @@ public class MethodCodeInstructionHandler {
         return stringBuilder.toString();
     }
 
+    // 根据指令偏移量获取对应的指令序号
+    private static int getSeqByOffset(int[] seqByOffset, int offset) {
+        if (offset < 0 || offset >= seqByOffset.length) {
+            return -1;
+        }
+        return seqByOffset[offset];
+    }
+
     private static String codeToString(final byte[] code, final ConstantPool constantPool) {
         List<MethodCodeInstruction> methodCodeInstructionList = new ArrayList<>();
-        Map<Integer, Integer> instructionOffsetSeqMap = new HashMap<>();
-        int seq = -1;
+        /*
+            使用int数组保存指令偏移量与指令序号的对应关系（偏移量为指令在code中的起始位置，一定小于code.length）
+            原实现使用HashMap<Integer, Integer>，每个指令会装箱两个Integer并产生HashMap节点分配
+         */
+        int[] seqByOffset = new int[code.length];
+        Arrays.fill(seqByOffset, -1);
+        int seq = 0;
+        // WIDE指令前缀标志，每次解析方法代码时创建，线程之间不共享
+        boolean[] wideFlag = new boolean[1];
         try (ByteSequence stream = new ByteSequence(code)) {
             while (stream.available() > 0) {
                 int offset = stream.getIndex();
-                instructionOffsetSeqMap.put(offset, ++seq);
-                MethodCodeInstruction methodCodeInstruction = codeToString(stream, constantPool);
+                seqByOffset[offset] = seq++;
+                MethodCodeInstruction methodCodeInstruction = codeToString(stream, constantPool, wideFlag);
                 methodCodeInstruction.setOffset(offset);
                 methodCodeInstructionList.add(methodCodeInstruction);
             }
-            return genCodeString(methodCodeInstructionList, instructionOffsetSeqMap);
+            return genCodeString(methodCodeInstructionList, seqByOffset);
         } catch (final IOException e) {
             throw new ClassFormatException("Byte code error: ", e);
         }
     }
 
-    private static MethodCodeInstruction codeToString(final ByteSequence bytes, final ConstantPool constantPool) throws IOException {
+    private static MethodCodeInstruction codeToString(final ByteSequence bytes, final ConstantPool constantPool, boolean[] wideFlag) throws IOException {
         MethodCodeInstruction methodCodeInstruction = null;
         final short opcode = (short) bytes.readUnsignedByte();
         int defaultOffset = 0;
@@ -237,9 +251,9 @@ public class MethodCodeInstructionHandler {
             case Const.LLOAD:
             case Const.LSTORE:
             case Const.RET:
-                if (wide) {
+                if (wideFlag[WIDE_FLAG_INDEX]) {
                     vindex = bytes.readUnsignedShort();
-                    wide = false; // Clear flag
+                    wideFlag[WIDE_FLAG_INDEX] = false; // Clear flag
                 } else {
                     vindex = bytes.readUnsignedByte();
                 }
@@ -251,7 +265,7 @@ public class MethodCodeInstructionHandler {
              * called again with the following opcode.
              */
             case Const.WIDE:
-                wide = true;
+                wideFlag[WIDE_FLAG_INDEX] = true;
                 break;
             /*
              * Array of basic type.
@@ -357,10 +371,10 @@ public class MethodCodeInstructionHandler {
              * Increment local variable.
              */
             case Const.IINC:
-                if (wide) {
+                if (wideFlag[WIDE_FLAG_INDEX]) {
                     vindex = bytes.readUnsignedShort();
                     constant = bytes.readShort();
-                    wide = false;
+                    wideFlag[WIDE_FLAG_INDEX] = false;
                 } else {
                     vindex = bytes.readUnsignedByte();
                     constant = bytes.readByte();

@@ -2,11 +2,13 @@ package com.adrninistrator.javacg2.util;
 
 import com.adrninistrator.javacg2.exceptions.JavaCG2RuntimeException;
 import com.adrninistrator.javacg2.extensions.annotationattributes.AnnotationAttributesFormatterInterface;
+import org.apache.bcel.classfile.AnnotationElementValue;
 import org.apache.bcel.classfile.AnnotationEntry;
 import org.apache.bcel.classfile.ArrayElementValue;
 import org.apache.bcel.classfile.ClassElementValue;
 import org.apache.bcel.classfile.ElementValue;
 import org.apache.bcel.classfile.ElementValuePair;
+import org.apache.bcel.classfile.EnumElementValue;
 import org.apache.bcel.classfile.SimpleElementValue;
 import org.apache.bcel.classfile.Utility;
 import org.apache.commons.lang3.StringUtils;
@@ -94,6 +96,41 @@ public class JavaCG2AnnotationUtil {
      * @param annotationAttributesFormatter
      * @param objectInfo                    类名、方法或字段信息，可能包含多项
      */
+    /**
+     * 获取注解中指定名称的注解属性值，class数组类型（支持单个class属性值）
+     *
+     * @param annotationEntry
+     * @param annotationAttributeNames
+     * @return 返回class的完整类名列表
+     */
+    public static List<String> getAnnotationAttributeClassArrayValue(AnnotationEntry annotationEntry, String... annotationAttributeNames) {
+        List<String> classNameList = new ArrayList<>();
+        for (ElementValuePair elementValuePair : annotationEntry.getElementValuePairs()) {
+            if (!StringUtils.equalsAny(elementValuePair.getNameString(), annotationAttributeNames)) {
+                continue;
+            }
+            ElementValue elementValue = elementValuePair.getValue();
+            if (elementValue instanceof ClassElementValue) {
+                ClassElementValue classElementValue = (ClassElementValue) elementValue;
+                classNameList.add(Utility.typeSignatureToString(classElementValue.getClassString(), false));
+                return classNameList;
+            }
+            if (elementValue instanceof ArrayElementValue) {
+                ArrayElementValue arrayElementValue = (ArrayElementValue) elementValue;
+                for (ElementValue elementValueOfArray : arrayElementValue.getElementValuesArray()) {
+                    if (elementValueOfArray instanceof ClassElementValue) {
+                        ClassElementValue classElementValue = (ClassElementValue) elementValueOfArray;
+                        classNameList.add(Utility.typeSignatureToString(classElementValue.getClassString(), false));
+                    }
+                }
+                return classNameList;
+            }
+            // 属性类型不是class，返回空列表
+            return classNameList;
+        }
+        return classNameList;
+    }
+
     public static void writeAnnotationInfo(Writer writer,
                                            AnnotationEntry[] annotationEntries,
                                            AnnotationAttributesFormatterInterface annotationAttributesFormatter,
@@ -120,6 +157,54 @@ public class JavaCG2AnnotationUtil {
             }
         } catch (Exception e) {
             logger.error("error ", e);
+        }
+    }
+
+    /**
+     * 记录注解属性值中使用的class类型（包括class、class数组、枚举类型、嵌套注解中的class）
+     *
+     * @param annotationEntries
+     * @param classTypeSet
+     */
+    public static void recordAllAnnotationClassValue(AnnotationEntry[] annotationEntries, Set<String> classTypeSet) {
+        if (annotationEntries == null || annotationEntries.length == 0) {
+            return;
+        }
+        try {
+            for (AnnotationEntry annotationEntry : annotationEntries) {
+                for (ElementValuePair elementValuePair : annotationEntry.getElementValuePairs()) {
+                    recordElementValueClass(elementValuePair.getValue(), classTypeSet);
+                }
+            }
+        } catch (Exception e) {
+            logger.error("error ", e);
+        }
+    }
+
+    private static void recordElementValueClass(ElementValue elementValue, Set<String> classTypeSet) {
+        if (elementValue == null) {
+            return;
+        }
+        if (elementValue instanceof ClassElementValue) {
+            ClassElementValue classElementValue = (ClassElementValue) elementValue;
+            classTypeSet.add(Utility.typeSignatureToString(classElementValue.getClassString(), false));
+            return;
+        }
+        if (elementValue instanceof ArrayElementValue) {
+            ArrayElementValue arrayElementValue = (ArrayElementValue) elementValue;
+            for (ElementValue elementValueOfArray : arrayElementValue.getElementValuesArray()) {
+                recordElementValueClass(elementValueOfArray, classTypeSet);
+            }
+            return;
+        }
+        if (elementValue instanceof AnnotationElementValue) {
+            AnnotationElementValue annotationElementValue = (AnnotationElementValue) elementValue;
+            recordAllAnnotationClassValue(new AnnotationEntry[]{annotationElementValue.getAnnotationEntry()}, classTypeSet);
+            return;
+        }
+        if (elementValue instanceof EnumElementValue) {
+            EnumElementValue enumElementValue = (EnumElementValue) elementValue;
+            classTypeSet.add(Utility.typeSignatureToString(enumElementValue.getEnumTypeString(), false));
         }
     }
 

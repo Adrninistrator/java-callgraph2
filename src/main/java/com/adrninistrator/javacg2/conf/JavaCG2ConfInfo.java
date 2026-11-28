@@ -48,6 +48,9 @@ public class JavaCG2ConfInfo {
     // 是否仅解析类信息
     private boolean parseOnlyClassMode;
 
+    // 解析jar包中的文件（正式处理阶段）使用的并行线程数量
+    private int parseThreadNum;
+
     public String getOutputDirPath() {
         return outputDirPath;
     }
@@ -134,5 +137,13 @@ public class JavaCG2ConfInfo {
 
     public void setParseOnlyClassMode(boolean parseOnlyClassMode) {
         this.parseOnlyClassMode = parseOnlyClassMode;
+    }
+
+    public int getParseThreadNum() {
+        return parseThreadNum;
+    }
+
+    public void setParseThreadNum(int parseThreadNum) {
+        this.parseThreadNum = parseThreadNum;
     }
 }

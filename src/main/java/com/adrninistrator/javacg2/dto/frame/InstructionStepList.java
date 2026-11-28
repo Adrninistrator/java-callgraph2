@@ -2,8 +2,8 @@ package com.adrninistrator.javacg2.dto.frame;
 
 import com.adrninistrator.javacg2.common.JavaCG2Constants;
 import com.adrninistrator.javacg2.util.JavaCG2InstructionUtil;
+import com.adrninistrator.javacg2.util.JavaCG2Util;
 import org.apache.bcel.generic.InstructionHandle;
-import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
@@ -53,7 +53,7 @@ public class InstructionStepList {
      */
     public String genInstructionStepHash() {
         String instructionPositionStr = StringUtils.join(positionList, " ");
-        return DigestUtils.md5Hex(instructionPositionStr);
+        return JavaCG2Util.md5Hex(instructionPositionStr);
     }
 
     @Override

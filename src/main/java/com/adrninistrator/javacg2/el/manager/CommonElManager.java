@@ -104,6 +104,37 @@ public abstract class CommonElManager extends AbstractElManager {
     }
 
     /**
+     * 为Jar兼容性检查的向上调用链入口类添加数据
+     *
+     * @param elHandler
+     * @param entryClassName 向上调用链最顶层入口类完整类名
+     * @param usedVariableMap
+     * @param displayMap
+     */
+    protected void addData4JCCEntryClass(ElHandler elHandler, String entryClassName, Map<String, Object> usedVariableMap, Map<String, Object> displayMap) {
+        if (StringUtils.isBlank(entryClassName)) {
+            return;
+        }
+
+        displayMap.put(CommonElAllowedVariableEnum.EAVE_JCC_ENTRY_CLASS_NAME.getVariableName(), entryClassName);
+        if (elHandler.checkVariableNameSpecified(CommonElAllowedVariableEnum.EAVE_JCC_ENTRY_CLASS_NAME)) {
+            usedVariableMap.put(CommonElAllowedVariableEnum.EAVE_JCC_ENTRY_CLASS_NAME.getVariableName(), entryClassName);
+        }
+
+        String entryPackageName = JavaCG2ClassMethodUtil.getPackageName(entryClassName);
+        displayMap.put(CommonElAllowedVariableEnum.EAVE_JCC_ENTRY_PACKAGE_NAME.getVariableName(), entryPackageName);
+        if (elHandler.checkVariableNameSpecified(CommonElAllowedVariableEnum.EAVE_JCC_ENTRY_PACKAGE_NAME)) {
+            usedVariableMap.put(CommonElAllowedVariableEnum.EAVE_JCC_ENTRY_PACKAGE_NAME.getVariableName(), entryPackageName);
+        }
+
+        String entrySimpleClassName = JavaCG2ClassMethodUtil.getSimpleClassNameFromFull(entryClassName);
+        displayMap.put(CommonElAllowedVariableEnum.EAVE_JCC_ENTRY_SIMPLE_CLASS_NAME.getVariableName(), entrySimpleClassName);
+        if (elHandler.checkVariableNameSpecified(CommonElAllowedVariableEnum.EAVE_JCC_ENTRY_SIMPLE_CLASS_NAME)) {
+            usedVariableMap.put(CommonElAllowedVariableEnum.EAVE_JCC_ENTRY_SIMPLE_CLASS_NAME.getVariableName(), entrySimpleClassName);
+        }
+    }
+
+    /**
      * 为方法调用添加数据，被调用方法
      *
      * @param elHandler

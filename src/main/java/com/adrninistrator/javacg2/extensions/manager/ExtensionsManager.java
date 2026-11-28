@@ -179,6 +179,16 @@ public class ExtensionsManager {
         return otherFileParserMap.get(fileExtension);
     }
 
+    /**
+     * 判断是否已注册方法注解解析扩展类（并行解析时扩展类会被分片线程并发调用，用于提示线程安全）
+     *
+     * @return true: 已注册
+     */
+    public boolean hasMethodAnnotationParser() {
+        checkInited();
+        return !methodAnnotationParserMap.isEmpty();
+    }
+
     public MethodAnnotationParser getMethodAnnotationParser(String methodAnnotationClass) {
         checkInited();
         if (StringUtils.isBlank(methodAnnotationClass)) {

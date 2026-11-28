@@ -290,6 +290,14 @@ public class ExtendsImplHandler {
             return;
         }
 
+        /*
+            对每个父类对应的子类列表排序一次
+            原实现在遍历每个子类的循环中重复对同一个列表排序（父类有k个子类时排序k次），此处提前排序后不再重复
+         */
+        for (List<String> childrenClassList : childrenClassMap.values()) {
+            Collections.sort(childrenClassList);
+        }
+
         Set<String> topSuperClassNameSet = new HashSet<>();
 
         // 得到最顶层父类名称
@@ -339,8 +347,7 @@ public class ExtendsImplHandler {
                 return;
             }
 
-            // 对子类类名排序
-            Collections.sort(childrenClassList);
+            // 子类列表已在 recordClassExtendsMethod 开始时排序，此处不再重复排序
             int currentChildClassIndex = currentNode.getChildClassIndex() + 1;
             if (currentChildClassIndex >= childrenClassList.size()) {
                 if (nodeStack.atBottom()) {
@@ -478,11 +485,14 @@ public class ExtendsImplHandler {
         String callerClassJarNum = classAndJarNum.getJarNum(callerClassName);
         String calleeClassJarNum = classAndJarNum.getJarNum(calleeClassName);
 
-        String calleeFullMethod = JavaCG2ClassMethodUtil.formatFullMethod(calleeClassName, calleeMethodName, calleeMethodArgTypes);
-        String callerFullMethod = JavaCG2ClassMethodUtil.formatFullMethod(callerClassName, callerMethodName, callerMethodArgTypes);
-        // 判断当前方法调用是否需要忽略
-        if (javaCG2ElManager.checkIgnoreMethodCall(methodCallType.getType(), callerFullMethod, calleeFullMethod)) {
-            return;
+        // 仅当配置了跳过记录方法调用的表达式时，才需要生成调用方/被调用方完整方法用于判断
+        if (javaCG2ElManager.hasIgnoreMethodCallExpression()) {
+            String calleeFullMethod = JavaCG2ClassMethodUtil.formatFullMethod(calleeClassName, calleeMethodName, calleeMethodArgTypes);
+            String callerFullMethod = JavaCG2ClassMethodUtil.formatFullMethod(callerClassName, callerMethodName, callerMethodArgTypes);
+            // 判断当前方法调用是否需要忽略
+            if (javaCG2ElManager.checkIgnoreMethodCall(methodCallType.getType(), callerFullMethod, calleeFullMethod)) {
+                return;
+            }
         }
 
         MethodCall methodCall = new MethodCall();

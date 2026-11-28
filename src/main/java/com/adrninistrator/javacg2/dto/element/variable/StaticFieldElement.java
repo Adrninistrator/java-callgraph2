@@ -28,7 +28,7 @@ public class StaticFieldElement extends FieldElement {
     @Override
     public String toString() {
         return "StaticFieldElement{" +
-                "simpleClassName='" + simpleClassName + '\'' +
+                "simpleClassName='" + getSimpleClassName() + '\'' +
                 ", type='" + getType() + '\'' +
                 ", value=" + value +
                 ", name='" + getName() + '\'' +

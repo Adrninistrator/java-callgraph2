@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * @author adrninistrator
@@ -17,7 +18,11 @@ import java.util.Map;
 public abstract class BaseElement {
     private static final Logger logger = LoggerFactory.getLogger(BaseElement.class);
 
-    protected String simpleClassName = this.getClass().getSimpleName();
+    /*
+        类名与简单类名的缓存Map
+        JDK8中Class.getSimpleName()执行代价较高（会执行获取外围类的本地方法），被操作元素创建频繁，需要缓存
+     */
+    private static final Map<Class<?>, String> SIMPLE_CLASS_NAME_CACHE = new ConcurrentHashMap<>();
 
     /*
         变量或常量的类型
@@ -144,8 +149,13 @@ public abstract class BaseElement {
         return value;
     }
 
+    // 获取当前类的简单类名，使用缓存，避免每次执行Class.getSimpleName()
+    protected String getSimpleClassName() {
+        return SIMPLE_CLASS_NAME_CACHE.computeIfAbsent(this.getClass(), Class::getSimpleName);
+    }
+
     @Override
     public String toString() {
-        return simpleClassName + " type: " + getType() + " value: " + value;
+        return getSimpleClassName() + " type: " + getType() + " value: " + value;
     }
 }

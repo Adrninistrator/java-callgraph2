@@ -18,6 +18,7 @@ import org.apache.bcel.generic.TypedInstruction;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * @author adrninistrator
@@ -218,6 +219,24 @@ public class JavaCG2InstructionUtil {
         }
 
         return new JavaCG2MethodInfo(calleeClassName, calleeMethodName, calleeArgTypes, invokeInstruction.getReturnType(cpg), calleeArrayDimensions);
+    }
+
+    /**
+     * 获取方法调用指令被调用方法的信息，支持使用缓存
+     * 同一条方法调用指令在解析可能的类型与值、记录方法调用等处理中会被重复获取，使用缓存避免重复执行常量池查找
+     *
+     * @param invokeInstruction     方法调用指令
+     * @param cpg
+     * @param calleeInfoCacheMap    缓存Map，key为指令位置，value为被调用方法信息，允许为null（不使用缓存）
+     * @param instructionPosition   指令位置
+     * @return
+     */
+    public static JavaCG2MethodInfo getCalleeMethodInfo(InvokeInstruction invokeInstruction, ConstantPoolGen cpg, Map<Integer, JavaCG2MethodInfo> calleeInfoCacheMap,
+                                                        int instructionPosition) {
+        if (calleeInfoCacheMap == null) {
+            return getCalleeMethodInfo(invokeInstruction, cpg);
+        }
+        return calleeInfoCacheMap.computeIfAbsent(instructionPosition, k -> getCalleeMethodInfo(invokeInstruction, cpg));
     }
 
     /**

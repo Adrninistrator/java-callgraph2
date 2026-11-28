@@ -2,11 +2,13 @@ package com.adrninistrator.javacg2.spring;
 
 import com.adrninistrator.javacg2.common.SpringAnnotationConstants;
 import com.adrninistrator.javacg2.util.JavaCG2AnnotationUtil;
+import com.adrninistrator.javacg2.util.JavaCG2ClassMethodUtil;
 import com.adrninistrator.javacg2.util.JavaCG2SpringUtil;
 import com.adrninistrator.javacg2.util.JavaCG2Util;
 import org.apache.bcel.classfile.AnnotationEntry;
 import org.apache.bcel.classfile.JavaClass;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -32,39 +34,51 @@ public class SpringDefineComponentScanHandler {
      * @param javaClass
      */
     public void recordSpringInfo(JavaClass javaClass) {
-        boolean existsConfiguration = false;
-        for (AnnotationEntry annotationEntry : javaClass.getAnnotationEntries()) {
-            String annotationType = annotationEntry.getAnnotationType();
-            if (JavaCG2SpringUtil.checkConfigurationAnnotation(annotationType)) {
-                // 类上有指定Spring Configuration注解
-                existsConfiguration = true;
-                break;
-            }
-        }
-        if (!existsConfiguration) {
-            return;
-        }
-
-        // 类上存在@Configuration注解，判断是否存在@ComponentScan注解，若存在则处理
+        /*
+            不再要求类上必须存在@Configuration注解：
+            - Spring允许任意类（@Component、@SpringBootApplication、自定义stereotype等）携带@ComponentScan；
+            - 多个@ComponentScan注解的扫描路径会合并，而不是后一个覆盖前一个。
+         */
         for (AnnotationEntry annotationEntry : javaClass.getAnnotationEntries()) {
             String annotationType = annotationEntry.getAnnotationType();
             if (JavaCG2SpringUtil.checkComponentScanAnnotation(annotationType)) {
                 // 处理ComponentScan注解
-                handleComponentScanAnnotation(javaClass, annotationEntry);
+                List<String> basePackages = JavaCG2AnnotationUtil.getAnnotationAttributeStringArrayValue(annotationEntry,
+                        SpringAnnotationConstants.ANNOTATION_ATTRIBUTE_BASE_PACKAGES, SpringAnnotationConstants.ANNOTATION_ATTRIBUTE_VALUE);
+                addComponentScan(javaClass, basePackages);
+                continue;
+            }
+            if (SpringAnnotationConstants.ANNOTATION_TYPE_SPRING_BOOT_APPLICATION.equals(annotationType)) {
+                // @SpringBootApplication隐含@ComponentScan，扫描路径来自scanBasePackages/scanBasePackageClasses，默认使用类所在包
+                List<String> basePackages = JavaCG2AnnotationUtil.getAnnotationAttributeStringArrayValue(annotationEntry,
+                        SpringAnnotationConstants.ANNOTATION_ATTRIBUTE_SCAN_BASE_PACKAGES);
+                if (JavaCG2Util.isCollectionEmpty(basePackages)) {
+                    List<String> scanBasePackageClassList = JavaCG2AnnotationUtil.getAnnotationAttributeClassArrayValue(annotationEntry,
+                            SpringAnnotationConstants.ANNOTATION_ATTRIBUTE_SCAN_BASE_PACKAGE_CLASSES);
+                    if (!JavaCG2Util.isCollectionEmpty(scanBasePackageClassList)) {
+                        basePackages = new ArrayList<>(scanBasePackageClassList.size());
+                        for (String scanBasePackageClass : scanBasePackageClassList) {
+                            basePackages.add(JavaCG2ClassMethodUtil.getPackageName(scanBasePackageClass));
+                        }
+                    }
+                }
+                addComponentScan(javaClass, basePackages);
             }
         }
     }
 
-    // 处理ComponentScan注解
-    private void handleComponentScanAnnotation(JavaClass javaClass, AnnotationEntry componentScanAnnotation) {
-        // 获取ComponentScan注解的basePackages或value属性值
-        List<String> basePackagesAttributeValueList = JavaCG2AnnotationUtil.getAnnotationAttributeStringArrayValue(componentScanAnnotation,
-                SpringAnnotationConstants.ANNOTATION_ATTRIBUTE_BASE_PACKAGES, SpringAnnotationConstants.ANNOTATION_ATTRIBUTE_VALUE);
-        if (JavaCG2Util.isCollectionEmpty(basePackagesAttributeValueList)) {
-            // ComponentScan注解的basePackages或value属性值为空，使用类所在的包名
-            basePackagesAttributeValueList = Collections.singletonList(javaClass.getPackageName());
+    // 添加ComponentScan注解的扫描路径
+    private void addComponentScan(JavaClass javaClass, List<String> basePackages) {
+        if (JavaCG2Util.isCollectionEmpty(basePackages)) {
+            // 注解的扫描路径属性值为空，使用类所在的包名
+            basePackages = Collections.singletonList(javaClass.getPackageName());
         }
-        springComponentScanMap.put(javaClass.getClassName(), basePackagesAttributeValueList);
+        List<String> basePackageList = springComponentScanMap.computeIfAbsent(javaClass.getClassName(), k -> new ArrayList<>());
+        for (String basePackage : basePackages) {
+            if (!basePackageList.contains(basePackage)) {
+                basePackageList.add(basePackage);
+            }
+        }
     }
 
     public Map<String, List<String>> getSpringComponentScanMap() {

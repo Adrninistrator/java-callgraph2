@@ -91,6 +91,23 @@ public class JavaCG2FileUtil {
     }
 
     /**
+     * 将需要写入文件的各列数据追加到指定的StringBuilder中（TAB分隔），避免先生成中间String再追加
+     *
+     * @param stringBuilder
+     * @param data
+     */
+    public static void appendFileColumn(StringBuilder stringBuilder, String... data) {
+        for (int i = 0; i < data.length; i++) {
+            if (i > 0) {
+                stringBuilder.append(JavaCG2Constants.FLAG_TAB);
+            }
+            if (data[i] != null) {
+                stringBuilder.append(data[i]);
+            }
+        }
+    }
+
+    /**
      * 将结果写到文件中，使用TAB作为分隔符，在后面增加换行符
      *
      * @param writer
@@ -98,7 +115,19 @@ public class JavaCG2FileUtil {
      * @throws IOException
      */
     public static void write2FileWithTab(Writer writer, String... data) throws IOException {
-        writer.write(appendFileColumn(data) + JavaCG2Constants.NEW_LINE);
+        /*
+            逐个字段直接写入，避免每行都执行 StringUtils.join 拼接及拼接换行符产生的两次字符串分配
+            输出内容与原先使用 appendFileColumn(data) + NEW_LINE 完全一致（null 字段写为空字符串）
+         */
+        for (int i = 0; i < data.length; i++) {
+            if (i > 0) {
+                writer.write(JavaCG2Constants.FLAG_TAB);
+            }
+            if (data[i] != null) {
+                writer.write(data[i]);
+            }
+        }
+        writer.write(JavaCG2Constants.NEW_LINE);
     }
 
     /**

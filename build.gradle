@@ -6,7 +6,7 @@ apply plugin: 'idea'
 apply from: 'unittest.gradle'
 
 group 'com.github.adrninistrator'
-version = "4.1.0"
+version = "4.2.0"
 def projectName = "java-callgraph2"
 description = "${projectName}"
 sourceCompatibility = 1.8
@@ -55,14 +55,17 @@ List apache_ant = ["org.apache.ant:ant:1.10.15"]
 List apache_common = [
         'commons-codec:commons-codec:1.15',
         'org.apache.commons:commons-compress:1.27.1',
-        'org.apache.commons:commons-lang3:3.17.0',
+        // BCEL 6.13.0的Type.internalTypeNameToSignature使用org.apache.commons.lang3.Strings（仅3.18.0+存在），
+        // 若使用3.17.0会在解析Spring注解类的LDC指令时抛NoClassDefFoundError，需与BCEL依赖的3.20.0保持一致
+        'org.apache.commons:commons-lang3:3.20.0',
         'commons-io:commons-io:2.15.1'
 ]
 
 List aviator = ['com.googlecode.aviator:aviator:5.4.3']
 
 // 6.7.0版本LDC.getValue()会报错，不使用
-List bcel = ['org.apache.bcel:bcel:6.10.0']
+// 6.13.0版本的Type.internalTypeNameToSignature()依赖commons-lang3 3.20.0（见上）
+List bcel = ['org.apache.bcel:bcel:6.13.0']
 
 List zip4j = ['net.lingala.zip4j:zip4j:2.11.5']
 

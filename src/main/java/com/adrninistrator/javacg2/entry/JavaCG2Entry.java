@@ -34,6 +34,7 @@ import com.adrninistrator.javacg2.handler.MergeJarHandler;
 import com.adrninistrator.javacg2.parser.JarEntryHandleParser;
 import com.adrninistrator.javacg2.parser.JarEntryPreHandle1Parser;
 import com.adrninistrator.javacg2.parser.JarEntryPreHandle2Parser;
+import com.adrninistrator.javacg2.parser.PreHandleClassInfo;
 import com.adrninistrator.javacg2.spring.SpringDefineAopHandler;
 import com.adrninistrator.javacg2.spring.SpringDefineBeanHandler;
 import com.adrninistrator.javacg2.spring.SpringDefineComponentScanHandler;
@@ -231,7 +232,7 @@ public class JavaCG2Entry {
              Writer springAopAdviceWriter = JavaCG2FileUtil.genBufferedWriter(javaCG2OutputInfo.getMainFilePath(JavaCG2OutPutFileTypeEnum.OPFTE_SPRING_AOP_ADVICE_JAVA));
              Writer springDIFieldWriter = JavaCG2FileUtil.genBufferedWriter(javaCG2OutputInfo.getMainFilePath(JavaCG2OutPutFileTypeEnum.OPFTE_SPRING_DI_FIELD));
              Writer staticFinalFieldMethodCallIdWriter = JavaCG2FileUtil.genBufferedWriter(javaCG2OutputInfo.getMainFilePath(JavaCG2OutPutFileTypeEnum.OPFTE_SF_FIELD_METHOD_CALL));
-             WriterSupportSkip logMethodSpendTimeWriter = new WriterSupportSkip(javaCG2OutputInfo.getMainFilePath(JavaCG2OutPutFileTypeEnum.OPFTE_LOG_METHOD_SPEND_TIME), false)
+             WriterSupportSkip logMethodSpendTimeWriter = new WriterSupportSkip(javaCG2OutputInfo.getMainFilePath(JavaCG2OutPutFileTypeEnum.OPFTE_LOG_METHOD_SPEND_TIME))
         ) {
             jarEntryHandleParser.setClassAnnotationWriter(classAnnotationWriter);
             jarEntryHandleParser.setClassInfoWriter(classInfoWriter);
@@ -520,7 +521,10 @@ public class JavaCG2Entry {
                 interfaceExtendsInfoMap,
                 springDefineBeanHandler,
                 extensionsManager.getSpringXmlBeanParser());
-        jarEntryPreHandle2Parser = new JarEntryPreHandle2Parser(javaCG2InputAndOutput, onlyOneJar, useSpringBeanByAnnotationHandler);
+        // 第一次预处理中会执行原第二次预处理对每个class文件的与继承无关的处理
+        jarEntryPreHandle1Parser.setUseSpringBeanByAnnotationHandler(useSpringBeanByAnnotationHandler);
+        // 第二次预处理不再重新遍历jar文件，处理第一次预处理记录的class文件信息
+        jarEntryPreHandle2Parser = new JarEntryPreHandle2Parser(useSpringBeanByAnnotationHandler);
         jarEntryPreHandle2Parser.setClassExtendsImplMethodWithArgTypesMap(classExtendsImplMethodWithArgTypesMap);
         jarEntryPreHandle2Parser.setInterfaceMethodWithArgTypesMap(interfaceMethodWithArgTypesMap);
         jarEntryPreHandle2Parser.setClassAndSuperMap(classAndSuperMap);
@@ -586,14 +590,35 @@ public class JavaCG2Entry {
     private boolean handleJar(String jarFilePath, Writer methodCallWriter, Writer springBeanWriter, Writer springScanPackageWriter, Writer springAopAspectWriter,
                               Writer springAopPointcutWriter, Writer springAopAdviceWriter, JavaCG2ElManager javaCG2ElManager) {
         try {
-            // 对Class进行预处理
-            if (!preHandleClasses1(jarFilePath)) {
-                return false;
-            }
+            JavaCG2ConfInfo javaCG2ConfInfo = javaCG2InputAndOutput.getJavaCG2ConfInfo();
+            if (javaCG2ConfInfo.isParseJarCompatibilityMode() || javaCG2ConfInfo.isParseOnlyClassMode()) {
+                /*
+                    使用Jar兼容性检查模式或仅解析类信息时，预处理阶段的handleEntry会直接返回，不执行任何处理
+                    跳过预处理阶段对jar文件的两遍遍历，减少I/O
+                    两个预处理阶段在以上模式下不会生成需要使用的Map数据（相关的后续处理在以上模式下也不会执行）
+                 */
+                logger.info("使用Jar兼容性检查模式或仅解析类信息，跳过预处理阶段");
+            } else {
+                /*
+                    预处理阶段遍历一次jar文件（原第一次预处理），原第二次预处理不再重新遍历jar文件，
+                    改为处理预处理阶段记录的每个class文件的信息
+                 */
+                long preHandleStartTime = System.currentTimeMillis();
+                if (!preHandleClasses1(jarFilePath)) {
+                    return false;
+                }
 
-            // 对Class进行第二次预处理
-            if (!preHandleClasses2(jarFilePath)) {
-                return false;
+                // 对Class进行第二次预处理
+                if (!preHandleClasses2()) {
+                    return false;
+                }
+                logger.info("预处理完毕，耗时: {} 秒", (System.currentTimeMillis() - preHandleStartTime) / 1000);
+
+                /*
+                    传递预处理阶段记录的每个class文件的信息（文件路径、jar序号、jar文件名、类名、处理成本），供并行解析分片使用
+                    仅并行解析使用，串行解析不使用；兼容/仅解析类信息模式下预处理被跳过，信息列表为空，并行解析执行预扫描
+                 */
+                jarEntryHandleParser.setClassEntryInfoList(jarEntryPreHandle1Parser.getClassEntryInfoList());
             }
 
             // 处理当前jar文件中的class文件
@@ -625,9 +650,15 @@ public class JavaCG2Entry {
         return jarEntryPreHandle1Parser.parse(jarFilePath);
     }
 
-    // 对Class进行第二次预处理
-    private boolean preHandleClasses2(String jarFilePath) {
-        return jarEntryPreHandle2Parser.parse(jarFilePath);
+    // 对Class进行第二次预处理，处理预处理阶段记录的class文件信息
+    private boolean preHandleClasses2() {
+        List<PreHandleClassInfo> preHandleClassInfoList = jarEntryPreHandle1Parser.getPreHandleClassInfoList();
+        try {
+            return jarEntryPreHandle2Parser.processCollectedClassInfo(preHandleClassInfoList);
+        } finally {
+            // 处理完毕后清空记录的class文件信息，释放内存
+            jarEntryPreHandle1Parser.clearPreHandleClassInfoList();
+        }
     }
 
     // 记录Spring Bean的名称及类型

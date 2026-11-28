@@ -9,11 +9,11 @@ import com.adrninistrator.javacg2.dto.element.variable.StaticFieldMethodCallRetu
 import com.adrninistrator.javacg2.dto.element.variable.VariableElement;
 import com.adrninistrator.javacg2.util.JavaCG2ByteCodeUtil;
 import com.adrninistrator.javacg2.util.JavaCG2ElementUtil;
+import com.adrninistrator.javacg2.util.JavaCG2Util;
 import org.apache.bcel.classfile.LocalVariable;
 import org.apache.bcel.classfile.LocalVariableTable;
 import org.apache.bcel.generic.MethodGen;
 import org.apache.bcel.generic.Type;
-import org.apache.commons.codec.digest.DigestUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -211,7 +211,7 @@ public class JavaCG2LocalVariables {
             LocalVariableElement variableElement = localVariableElementList.get(i);
             stringBuilder.append(variableElement).append(JavaCG2Constants.NEW_LINE);
         }
-        return DigestUtils.md5Hex(stringBuilder.toString());
+        return JavaCG2Util.md5Hex(stringBuilder.toString());
     }
 
     @Override

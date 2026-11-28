@@ -40,8 +40,20 @@ public class JavaCG2CommonNameConstants {
     public static final String PACKAGE_JAVAFX = "javafx.";
     public static final String PACKAGE_SUN = "sun.";
     public static final String PACKAGE_COM_SUN = "com.sun.";
+    public static final String PACKAGE_JDK = "jdk.";
+    public static final String PACKAGE_ORG_W3C = "org.w3c.";
+    public static final String PACKAGE_ORG_XML = "org.xml.";
+    public static final String PACKAGE_ORG_IETF = "org.ietf.";
+    public static final String PACKAGE_ORG_OMG = "org.omg.";
+    public static final String PACKAGE_COM_ORACLE = "com.oracle.";
 
-    public static final String[] PACKAGES_JDK = new String[]{PACKAGE_JAVA, PACKAGE_JAVAX, PACKAGE_JAVAFX, PACKAGE_SUN, PACKAGE_COM_SUN};
+    /*
+        JDK及JDK自带包名前缀
+        补充 jdk.*、org.w3c.*、org.xml.*、org.ietf.*、org.omg.*、com.oracle.*
+        避免这些JDK提供的类被归类为“自定义类”
+     */
+    public static final String[] PACKAGES_JDK = new String[]{PACKAGE_JAVA, PACKAGE_JAVAX, PACKAGE_JAVAFX, PACKAGE_SUN, PACKAGE_COM_SUN,
+            PACKAGE_JDK, PACKAGE_ORG_W3C, PACKAGE_ORG_XML, PACKAGE_ORG_IETF, PACKAGE_ORG_OMG, PACKAGE_COM_ORACLE};
 
     public static final String METHOD_NAME_INIT = "<init>";
     public static final String METHOD_NAME_CLINIT = "<clinit>";

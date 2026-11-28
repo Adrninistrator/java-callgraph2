@@ -7,6 +7,10 @@ import org.apache.bcel.classfile.AnnotationEntry;
  * @author adrninistrator
  * @date 2023/2/16
  * @description: 对方法注解解析类的接口
+ * <p>
+ * 并行解析（parse.thread.num 大于1）时，本接口的实现类会在多个分片解析线程中被并发调用，
+ * 需要保证线程安全（建议实现无实例可变状态、仅依赖入参；入参 methodCallList 为线程封闭的方法级对象，
+ * 经其添加的方法调用数据会在分片合并阶段被统一处理，实现自身不应直接写文件或持有跨方法状态）
  */
 public interface MethodAnnotationParser extends CodeParserInterface {
 

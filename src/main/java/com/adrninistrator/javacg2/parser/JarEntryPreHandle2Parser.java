@@ -1,24 +1,15 @@
 package com.adrninistrator.javacg2.parser;
 
 import com.adrninistrator.javacg2.common.JavaCG2Constants;
-import com.adrninistrator.javacg2.conf.JavaCG2ConfInfo;
 import com.adrninistrator.javacg2.dto.classes.ClassExtendsInfo;
-import com.adrninistrator.javacg2.dto.inputoutput.JavaCG2InputAndOutput;
 import com.adrninistrator.javacg2.dto.method.MethodArgReturnTypes;
 import com.adrninistrator.javacg2.spring.UseSpringBeanByAnnotationHandler;
-import com.adrninistrator.javacg2.util.JavaCG2ByteCodeUtil;
 import com.adrninistrator.javacg2.util.JavaCG2ClassMethodUtil;
-import net.lingala.zip4j.io.inputstream.ZipInputStream;
-import org.apache.bcel.classfile.JavaClass;
-import org.apache.bcel.classfile.Method;
-import org.apache.commons.lang3.ArrayUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -27,17 +18,19 @@ import java.util.Set;
 /**
  * @author adrninistrator
  * @date 2022/9/14
- * @description: 解析jar包中的文件，第二次预处理
+ * @description: 第二次预处理，处理继承及实现相关的信息
+ * <p>
+ * 2026-10-08起，当前类不再重新遍历jar文件，改为处理第一次预处理遍历jar文件时记录的class文件信息（PreHandleClassInfo）
+ * 当前类处理的过滤条件依赖第一次预处理完整执行后才能计算的结果（涉及继承的类的集合），因此需要在第一次预处理遍历结束后执行
  */
-public class JarEntryPreHandle2Parser extends AbstractJarEntryParser {
+public class JarEntryPreHandle2Parser {
+
     private static final Logger logger = LoggerFactory.getLogger(JarEntryPreHandle2Parser.class);
 
+    // 涉及继承的类名Set
     private final Set<String> classExtendsSet = new HashSet<>(JavaCG2Constants.SIZE_100);
 
     private final UseSpringBeanByAnnotationHandler useSpringBeanByAnnotationHandler;
-
-    private final boolean parseJarCompatibilityMode;
-    private final boolean parseOnlyClassMode;
 
     private Map<String, Map<MethodArgReturnTypes, Integer>> classExtendsImplMethodWithArgTypesMap;
     private Map<String, Map<MethodArgReturnTypes, Integer>> interfaceMethodWithArgTypesMap;
@@ -49,17 +42,52 @@ public class JarEntryPreHandle2Parser extends AbstractJarEntryParser {
     private Map<String, List<String>> childrenInterfaceMap;
     private Set<String> allClassNameSet;
 
-    public JarEntryPreHandle2Parser(JavaCG2InputAndOutput javaCG2InputAndOutput, boolean onlyOneJar, UseSpringBeanByAnnotationHandler useSpringBeanByAnnotationHandler) {
-        super(javaCG2InputAndOutput, onlyOneJar);
+    public JarEntryPreHandle2Parser(UseSpringBeanByAnnotationHandler useSpringBeanByAnnotationHandler) {
         this.useSpringBeanByAnnotationHandler = useSpringBeanByAnnotationHandler;
-        JavaCG2ConfInfo javaCG2ConfInfo = javaCG2InputAndOutput.getJavaCG2ConfInfo();
-        parseJarCompatibilityMode = javaCG2ConfInfo.isParseJarCompatibilityMode();
-        parseOnlyClassMode = javaCG2ConfInfo.isParseOnlyClassMode();
     }
 
-    @Override
-    public void init() {
+    /**
+     * 处理第一次预处理记录的class文件信息
+     *
+     * @param preHandleClassInfoList 第一次预处理记录的class文件信息列表，顺序与处理jar文件中文件的顺序一致
+     * @return
+     */
+    public boolean processCollectedClassInfo(List<PreHandleClassInfo> preHandleClassInfoList) {
         // 获取涉及继承的类
+        genClassExtendsSet();
+
+        // 统计记录的与实际处理（涉及继承）的class文件信息数量及方法签名数量
+        int classInfoTotal = preHandleClassInfoList.size();
+        int methodMapEntryTotal = 0;
+        int usedClassInfoTotal = 0;
+        int usedMethodMapEntryTotal = 0;
+
+        for (PreHandleClassInfo preHandleClassInfo : preHandleClassInfoList) {
+            Map<MethodArgReturnTypes, Integer> methodArgReturnTypesMap = preHandleClassInfo.getMethodArgReturnTypesMap();
+            int methodMapEntryNum = methodArgReturnTypesMap == null ? 0 : methodArgReturnTypesMap.size();
+            methodMapEntryTotal += methodMapEntryNum;
+
+            boolean used;
+            if (preHandleClassInfo.isClassFlag()) {
+                // 查找涉及继承的类的信息
+                used = findClassExtendsInfo(preHandleClassInfo);
+            } else {
+                // 查找涉及继承的接口的信息
+                used = findInterfaceExtendsInfo(preHandleClassInfo);
+            }
+            if (used) {
+                usedClassInfoTotal++;
+                usedMethodMapEntryTotal += methodMapEntryNum;
+            }
+        }
+
+        logger.info("第二次预处理：记录的class文件信息 {} 条（方法签名 {} 条），实际处理（涉及继承）{} 条（方法签名 {} 条）",
+                classInfoTotal, methodMapEntryTotal, usedClassInfoTotal, usedMethodMapEntryTotal);
+        return true;
+    }
+
+    // 获取涉及继承的类
+    private void genClassExtendsSet() {
         for (Map.Entry<String, String> entry : classAndSuperMap.entrySet()) {
             String superClassName = entry.getValue();
             if (JavaCG2ClassMethodUtil.isClassInJdk(superClassName) && !allClassNameSet.contains(superClassName)) {
@@ -72,86 +100,45 @@ public class JarEntryPreHandle2Parser extends AbstractJarEntryParser {
         }
     }
 
-    @Override
-    protected boolean handleEntry(ZipInputStream zipInputStream, String jarEntryPath) throws IOException {
-        if (parseJarCompatibilityMode || parseOnlyClassMode) {
-            // 使用Jar兼容性检查模式，仅解析基础信息时，或仅解析类时，跳过后续处理
-            return true;
-        }
-
-        // 尝试处理jar包中的class文件
-        tryHandleClassEntry(zipInputStream, jarEntryPath);
-        // 以上方法返回值不处理
-        return true;
-    }
-
-    @Override
-    protected boolean handleClassEntry(JavaClass javaClass, String jarEntryPath) {
-        String className = javaClass.getClassName();
-        if (javaCG2ElManager.checkIgnoreParseClass(className)) {
-            logger.debug("跳过解析类 {}", className);
-            return true;
-        }
-
-        if (javaClass.isClass()) {
-            // 处理类
-            // 查找涉及继承的类的信息，需要提前执行，使后续处理方法调用时，classExtendsMethodInfoMap的数据是完整的
-            findClassExtendsInfo(javaClass);
-
-            // 记录类中带有Spring相关注解的字段信息（Spring依赖注入字段解析不依赖符号执行，始终执行）
-            useSpringBeanByAnnotationHandler.recordClassFieldsWithSpringAnnotation(javaClass);
-            return true;
-        }
-
-        // 处理接口
-        findInterfaceExtendsInfo(javaClass);
-        return true;
-    }
-
     // 查找涉及继承的类的信息
-    private void findClassExtendsInfo(JavaClass javaClass) {
-        String className = javaClass.getClassName();
+    private boolean findClassExtendsInfo(PreHandleClassInfo preHandleClassInfo) {
+        String className = preHandleClassInfo.getClassName();
         if (!classExtendsSet.contains(className) || classExtendsInfoMap.containsKey(className)) {
             // 假如当前类不涉及继承，或当前类已处理过，则不处理
-            return;
+            return false;
         }
 
-        String superClassName = javaClass.getSuperclassName();
+        String superClassName = preHandleClassInfo.getSuperClassName();
         List<String> childrenClassList = childrenClassMap.computeIfAbsent(superClassName, k -> new ArrayList<>());
         childrenClassList.add(className);
 
-        classExtendsInfoMap.put(className, new ClassExtendsInfo(javaClass.getAccessFlags(), superClassName));
+        classExtendsInfoMap.put(className, new ClassExtendsInfo(preHandleClassInfo.getAccessFlags(), superClassName));
         // 记录类中可能涉及继承的方法
-        Method[] methods = javaClass.getMethods();
-        if (ArrayUtils.isNotEmpty(methods)) {
-            Map<MethodArgReturnTypes, Integer> methodArgReturnTypesMap = JavaCG2ByteCodeUtil.genExtendsClassMethodWithArgTypes(javaClass.getMethods());
+        Map<MethodArgReturnTypes, Integer> methodArgReturnTypesMap = preHandleClassInfo.getMethodArgReturnTypesMap();
+        if (methodArgReturnTypesMap != null && !methodArgReturnTypesMap.isEmpty()) {
             JavaCG2ClassMethodUtil.copyClassMethodMap(classExtendsImplMethodWithArgTypesMap, className, methodArgReturnTypesMap);
         }
+        return true;
     }
 
     // 查找涉及继承的接口的信息
-    private void findInterfaceExtendsInfo(JavaClass interfaceClass) {
-        String interfaceName = interfaceClass.getClassName();
-        if (interfaceClass.isAnnotation() ||
-                !interfaceExtendsSet.contains(interfaceName) ||
-                interfaceExtendsInfoMap.containsKey(interfaceName)) {
-            // 假如接口为注解，或当前接口不涉及继承，或当前接口已处理过，则不处理
-            return;
+    private boolean findInterfaceExtendsInfo(PreHandleClassInfo preHandleClassInfo) {
+        String interfaceName = preHandleClassInfo.getClassName();
+        if (!interfaceExtendsSet.contains(interfaceName) || interfaceExtendsInfoMap.containsKey(interfaceName)) {
+            // 假如当前接口不涉及继承，或当前接口已处理过，则不处理
+            return false;
         }
 
-        String[] superInterfaceNames = interfaceClass.getInterfaceNames();
+        String[] superInterfaceNames = preHandleClassInfo.getInterfaceNames();
         for (String superInterfaceName : superInterfaceNames) {
             List<String> childrenInterfaceList = childrenInterfaceMap.computeIfAbsent(superInterfaceName, k -> new ArrayList<>());
             childrenInterfaceList.add(interfaceName);
         }
 
         // 记录当前接口的方法信息
-        Map<MethodArgReturnTypes, Integer> methodAttributeMap = new HashMap<>();
-        for (Method method : interfaceClass.getMethods()) {
-            methodAttributeMap.put(new MethodArgReturnTypes(method.getName(), method.getArgumentTypes(), method.getReturnType()), method.getAccessFlags());
-        }
         interfaceExtendsInfoMap.put(interfaceName, Arrays.asList(superInterfaceNames));
-        interfaceMethodWithArgTypesMap.put(interfaceName, methodAttributeMap);
+        interfaceMethodWithArgTypesMap.put(interfaceName, preHandleClassInfo.getMethodArgReturnTypesMap());
+        return true;
     }
 
     //

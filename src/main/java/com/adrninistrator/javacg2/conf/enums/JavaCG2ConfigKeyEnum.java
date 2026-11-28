@@ -64,9 +64,10 @@ public enum JavaCG2ConfigKeyEnum implements MainConfigInterface {
             new String[]{"是否仅解析类及类的注解信息，比 " + CKE_PARSE_JAR_COMPATIBILITY_MODE.getKey() + " 优先级高"},
             Boolean.class, false, Boolean.FALSE.toString()),
     CKE_JMOD_PROGRAM_PATH("jmod.program.path",
-            new String[]{"指定用于解析 .jmod 文件的jmod程序完整路径",
-                    "假如指定的 .jmod 文件在JDK的jmods目录中，可找到bin目录的jmod程序，则当前参数可省略",
-                    "假如无法找到JDK bin目录的jmod程序，则当前参数不能省略"
+            new String[]{"指定用于解析 .jmod 文件的jmod程序完整路径（仅在Java方式处理失败需要回退时使用）",
+                    "解析 .jmod 文件时，优先使用Java代码直接读取并合并（不调用该程序，速度更快）；仅当Java方式出现异常时，回退到使用该jmod程序按原有方式解压",
+                    "Java方式不依赖当前参数；回退方式下，假如指定的 .jmod 文件在JDK的jmods目录中，可找到bin目录的jmod程序，则当前参数可省略",
+                    "回退方式下，假如无法找到JDK bin目录的jmod程序，则当前参数不能省略"
             },
             String.class, false, ""),
     CKE_JDK_RUNTIME_MAJOR_VERSION("jdk.runtime.major.version",
@@ -78,6 +79,15 @@ public enum JavaCG2ConfigKeyEnum implements MainConfigInterface {
     CKE_EL_IGNORE_DATA_MAX_LINE_NUM("el.ignore.data.max.line.num",
             new String[]{"EL表达式忽略数据文件的最大行数，默认10万行"},
             Integer.class, false, "100000"),
+    CKE_PARSE_THREAD_NUM("parse.thread.num",
+            new String[]{"解析jar包中的文件（正式处理阶段）使用的并行线程数量",
+                    "默认值0，代表自动设置（取 min(4, 机器逻辑CPU数量)）；1 代表使用串行解析，处理行为与历史版本一致；大于1时使用指定的线程数量",
+                    "多线程并行解析生成文件的内容与串行解析一致",
+                    "建议值：0（自动）或 4（12逻辑CPU环境实测4线程效果优于8线程，可结合机器CPU核心数与解析输入大小调整，不建议大于机器逻辑CPU数量）",
+                    "解析输入较小（数千个类以下）时可设置为1，避免并行固定开销；JVM堆内存较小时并行解析的加速效果会降低",
+                    "使用并行解析时：已注册方法调用处理扩展类时会自动回退串行解析；"
+                    + "方法注解解析、注解属性格式化、Spring XML解析扩展类的相关方法会在分片解析线程中被并发调用，需要保证线程安全（建议无实例可变状态、仅依赖入参的实现天然线程安全）"},
+            Integer.class, false, "0"),
     ;
 
     // 参数key

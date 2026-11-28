@@ -56,6 +56,7 @@ import org.apache.bcel.generic.GotoInstruction;
 import org.apache.bcel.generic.IfInstruction;
 import org.apache.bcel.generic.Instruction;
 import org.apache.bcel.generic.InstructionHandle;
+import org.apache.bcel.generic.InstructionList;
 import org.apache.bcel.generic.InvokeInstruction;
 import org.apache.bcel.generic.JsrInstruction;
 import org.apache.bcel.generic.MethodGen;
@@ -90,6 +91,15 @@ public class MethodHandler4TypeAndValue extends AbstractMethodHandler {
     // 指令处理类
     private InstructionHandler instructionHandler;
 
+    /*
+        方法调用指令位置与被调用方法信息的缓存Map
+        key     方法调用指令的position
+        value   被调用方法的信息
+        由MethodHandler4Invoke创建并传入，供两个处理类共用，避免重复执行常量池查找
+        允许为null（不使用缓存）
+     */
+    private Map<Integer, JavaCG2MethodInfo> invokeInstructionCalleeInfoCacheMap;
+
     // 操作数栈
     private JavaCG2OperandStack stack;
 
@@ -102,8 +112,8 @@ public class MethodHandler4TypeAndValue extends AbstractMethodHandler {
     // 静态变量
     private FieldInformationMap staticFieldInfoMap;
 
-    // 跳转指令的目标指令位置
-    private Set<Integer> jumpTargetIhPositionSet;
+    // 跳转指令的目标指令位置标志（数组下标为指令位置，使用boolean数组避免每条指令判断时对Integer装箱）
+    private boolean[] jumpTargetIhPositionFlags;
 
     // 用于遍历分支指令的栈
     private ListAsStack<BranchStackEntry> branchStack;
@@ -217,34 +227,41 @@ public class MethodHandler4TypeAndValue extends AbstractMethodHandler {
 
     // 记录跳转指令的目标指令
     private void recordJumpTargetInstructionHandle() {
-        for (InstructionHandle tempIh : mg.getInstructionList()) {
+        InstructionList instructionList = mg.getInstructionList();
+        // 数组下标为指令位置，指令位置的取值范围为 [0, 方法code字节长度)
+        // 不能使用 InstructionList.getLength()，MethodGen处理后的指令列表该值可能未包含全部偏移量
+        boolean[] targetPositionFlags = new boolean[method.getCode().getCode().length];
+        boolean hasJumpTarget = false;
+        for (InstructionHandle tempIh : instructionList) {
             Instruction instruction = tempIh.getInstruction();
 
             // 添加分支指令的目标指令
             if (instruction instanceof BranchInstruction) {
                 BranchInstruction branchInstruction = (BranchInstruction) instruction;
-                addJumpTargetIhPosition2Set(branchInstruction.getTarget().getPosition());
+                int targetPosition = branchInstruction.getTarget().getPosition();
+                if (targetPosition >= 0 && targetPosition < targetPositionFlags.length) {
+                    targetPositionFlags[targetPosition] = true;
+                    hasJumpTarget = true;
+                }
             }
 
             // 添加switch类指令的所有目标指令
             if (JavaCG2InstructionUtil.isSwitchInstruction(instruction.getOpcode())) {
                 Select switchInstruction = (Select) instruction;
                 for (InstructionHandle target : switchInstruction.getTargets()) {
-                    addJumpTargetIhPosition2Set(target.getPosition());
+                    int targetPosition = target.getPosition();
+                    if (targetPosition >= 0 && targetPosition < targetPositionFlags.length) {
+                        targetPositionFlags[targetPosition] = true;
+                        hasJumpTarget = true;
+                    }
                 }
             }
         }
 
-        if (jumpTargetIhPositionSet != null) {
+        if (hasJumpTarget) {
+            jumpTargetIhPositionFlags = targetPositionFlags;
             frameSnapshotsOfIhs4JumpTargets = new FrameSnapshotsOfIhs(callerFullMethod, "跳转目标指令与对应的栈桢信息快照列表", frameSnapshotNumExceedMethodSet);
         }
-    }
-
-    private void addJumpTargetIhPosition2Set(int position) {
-        if (jumpTargetIhPositionSet == null) {
-            jumpTargetIhPositionSet = new HashSet<>();
-        }
-        jumpTargetIhPositionSet.add(position);
     }
 
     // 记录异常处理的跳转信息
@@ -601,7 +618,7 @@ public class MethodHandler4TypeAndValue extends AbstractMethodHandler {
      */
     private boolean skipJumpTargetInstructionHandle() {
         int position = ih.getPosition();
-        if (jumpTargetIhPositionSet == null || !jumpTargetIhPositionSet.contains(position)) {
+        if (jumpTargetIhPositionFlags == null || position < 0 || position >= jumpTargetIhPositionFlags.length || !jumpTargetIhPositionFlags[position]) {
             // 当前指令不是跳转目标指令
             return false;
         }
@@ -899,7 +916,7 @@ public class MethodHandler4TypeAndValue extends AbstractMethodHandler {
         }
         MethodCallPossibleInfo methodCallPossibleInfo = methodCallPossibleInfoMap.computeIfAbsent(ih.getPosition(), k -> new MethodCallPossibleInfo());
 
-        JavaCG2MethodInfo calleeMethodInfo = JavaCG2InstructionUtil.getCalleeMethodInfo(invokeInstruction, cpg);
+        JavaCG2MethodInfo calleeMethodInfo = JavaCG2InstructionUtil.getCalleeMethodInfo(invokeInstruction, cpg, invokeInstructionCalleeInfoCacheMap, ih.getPosition());
         String calleeClassName = calleeMethodInfo.getClassName();
         String calleeMethodName = calleeMethodInfo.getMethodName();
         Type[] calleeArgTypes = calleeMethodInfo.getMethodArgumentTypes();
@@ -1411,5 +1428,10 @@ public class MethodHandler4TypeAndValue extends AbstractMethodHandler {
 
     public void setOnlyAnalyseReturnTypeFlag(boolean onlyAnalyseReturnTypeFlag) {
         this.onlyAnalyseReturnTypeFlag = onlyAnalyseReturnTypeFlag;
+    }
+
+    // 设置方法调用指令被调用方法信息的缓存Map
+    public void setInvokeInstructionCalleeInfoCacheMap(Map<Integer, JavaCG2MethodInfo> invokeInstructionCalleeInfoCacheMap) {
+        this.invokeInstructionCalleeInfoCacheMap = invokeInstructionCalleeInfoCacheMap;
     }
 }

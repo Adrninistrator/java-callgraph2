@@ -50,6 +50,15 @@ public enum CommonElAllowedVariableEnum implements ElAllowedVariableInterface {
     EAVE_MC_EE_FULL_METHOD("ee_full_method", String.class.getSimpleName(),
             new String[]{"被调用方完整方法", "包括括号及方法参数"},
             new String[]{"a.b.Class1:method1(int)"}),
+    EAVE_JCC_ENTRY_CLASS_NAME("entry_class_name", String.class.getSimpleName(),
+            new String[]{"Jar兼容性检查向上调用链最顶层入口类的完整类名", "链为空（未追溯到项目类）时不会使用当前变量"},
+            new String[]{"a.b.Class1"}),
+    EAVE_JCC_ENTRY_PACKAGE_NAME("entry_package_name", String.class.getSimpleName(),
+            new String[]{"Jar兼容性检查向上调用链最顶层入口类的完整包名", "不会以.结束", "链为空（未追溯到项目类）时不会使用当前变量"},
+            new String[]{"a.b"}),
+    EAVE_JCC_ENTRY_SIMPLE_CLASS_NAME("entry_simple_class_name", String.class.getSimpleName(),
+            new String[]{"Jar兼容性检查向上调用链最顶层入口类的简单类名", "链为空（未追溯到项目类）时不会使用当前变量"},
+            new String[]{"Class1"}),
     ;
 
     // 变量名称

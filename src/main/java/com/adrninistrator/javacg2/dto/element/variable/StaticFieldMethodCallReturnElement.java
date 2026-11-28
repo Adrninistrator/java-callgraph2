@@ -71,7 +71,7 @@ public class StaticFieldMethodCallReturnElement extends LocalVariableElement {
     @Override
     public String toString() {
         return "StaticFieldMethodCallReturnElement{" +
-                "simpleClassName='" + simpleClassName + '\'' +
+                "simpleClassName='" + getSimpleClassName() + '\'' +
                 ", type='" + getType() + '\'' +
                 ", value=" + value +
                 ", className='" + className + '\'' +

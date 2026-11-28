@@ -2,6 +2,7 @@ package com.adrninistrator.javacg2.util;
 
 import com.adrninistrator.javacg2.common.JavaCG2Constants;
 import com.adrninistrator.javacg2.exceptions.JavaCG2RuntimeException;
+import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
@@ -12,13 +13,13 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
-import java.text.SimpleDateFormat;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -122,7 +123,8 @@ public class JavaCG2Util {
      * @return
      */
     public static boolean checkNeedBase64(String data) {
-        return StringUtils.containsAny(data, "\r", "\n", "\t");
+        // 避免StringUtils.containsAny每次调用创建可变参数数组
+        return data != null && (data.indexOf('\r') >= 0 || data.indexOf('\n') >= 0 || data.indexOf('\t') >= 0);
     }
 
     /**
@@ -384,6 +386,42 @@ public class JavaCG2Util {
      */
     public static String wrapWithQuotes(String data) {
         return "\"" + data + "\"";
+    }
+
+    /*
+        MD5 MessageDigest的线程本地缓存
+        DigestUtils.md5Hex每次调用都会创建新的MessageDigest实例（需要执行安全提供者查找），解析过程中调用频繁，需要缓存
+     */
+    private static final ThreadLocal<MessageDigest> MD5_DIGEST_THREAD_LOCAL = ThreadLocal.withInitial(() -> {
+        try {
+            return MessageDigest.getInstance("MD5");
+        } catch (NoSuchAlgorithmException e) {
+            throw new JavaCG2RuntimeException("创建MD5 MessageDigest失败", e);
+        }
+    });
+
+    /**
+     * 计算字节数组的MD5值，返回十六进制字符串
+     * 使用线程本地的MessageDigest实例，避免每次创建实例
+     *
+     * @param data
+     * @return
+     */
+    public static String md5Hex(byte[] data) {
+        MessageDigest messageDigest = MD5_DIGEST_THREAD_LOCAL.get();
+        // digest方法执行后会重置MessageDigest
+        return Hex.encodeHexString(messageDigest.digest(data));
+    }
+
+    /**
+     * 计算字符串的MD5值，返回十六进制字符串
+     * 使用线程本地的MessageDigest实例，避免每次创建实例
+     *
+     * @param data
+     * @return
+     */
+    public static String md5Hex(String data) {
+        return md5Hex(data.getBytes(StandardCharsets.UTF_8));
     }
 
     private JavaCG2Util() {

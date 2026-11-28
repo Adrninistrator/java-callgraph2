@@ -234,6 +234,15 @@ public class ElHandler {
     }
 
     /**
+     * 是否指定了表达式文本
+     *
+     * @return false: 未指定表达式文本，执行表达式固定返回false true: 指定了表达式文本
+     */
+    public boolean hasExpression() {
+        return expression != null;
+    }
+
+    /**
      * 执行表达式
      *
      * @param usedVariableMap 包含有使用的变量名称与值的Map

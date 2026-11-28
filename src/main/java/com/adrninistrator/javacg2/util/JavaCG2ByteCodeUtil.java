@@ -222,7 +222,19 @@ public class JavaCG2ByteCodeUtil {
      * @return
      */
     public static int getTypeArrayDimensions(String type) {
-        return StringUtils.countMatches(type, JavaCG2Constants.FLAG_ARRAY);
+        /*
+            多数类型不是数组，使用indexOf快速判断，避免每次都执行StringUtils.countMatches的通用扫描
+         */
+        int index = type.indexOf(JavaCG2Constants.FLAG_ARRAY);
+        if (index < 0) {
+            return 0;
+        }
+        int count = 0;
+        while (index >= 0) {
+            count++;
+            index = type.indexOf(JavaCG2Constants.FLAG_ARRAY, index + JavaCG2Constants.FLAG_ARRAY.length());
+        }
+        return count;
     }
 
     /**

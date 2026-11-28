@@ -118,6 +118,15 @@ public class MethodHandler4Invoke extends AbstractMethodHandler {
      */
     private final Map<Integer, MethodCallPossibleInfo> methodCallInfoMap = new HashMap<>(10);
 
+    /*
+        方法调用指令位置与被调用方法信息的缓存Map
+        key     方法调用指令的position
+        value   被调用方法的信息
+        同一条方法调用指令在解析可能的类型与值、记录方法调用等处理中会被重复获取被调用方法信息，使用缓存避免重复执行常量池查找
+        仅当需要解析方法调用被调用对象和参数可能的类型与值时使用
+     */
+    private Map<Integer, JavaCG2MethodInfo> invokeInstructionCalleeInfoCacheMap;
+
     private MethodHandler4TypeAndValue methodHandler4TypeAndValue;
 
     private Map<String, Boolean> runnableImplClassMap;
@@ -247,6 +256,9 @@ public class MethodHandler4Invoke extends AbstractMethodHandler {
 
     // 处理方法调用时解析被调用对象和参数可能的类型与值准备工作
     private boolean prepareParseMethodCallTypeAndValue() {
+        // 在遍历指令之前创建（所有模式都需要，供recordExceptionInfo的getMinCallId/getMaxCallId使用）
+        invokeInstructionPositionCallIdMap = new HashMap<>();
+
         // 判断是否需要解析方法调用被调用对象和参数可能的类型与值
         if (!parseMethodCallTypeValueFlag) {
             return true;
@@ -258,6 +270,8 @@ public class MethodHandler4Invoke extends AbstractMethodHandler {
         }
 
         // 需要获取方法调用指令对应的类型与值
+        // 创建方法调用指令被调用方法信息的缓存Map，供当前类与MethodHandler4TypeAndValue共用
+        invokeInstructionCalleeInfoCacheMap = new HashMap<>();
         methodHandler4TypeAndValue = new MethodHandler4TypeAndValue(method, mg, javaClass, callerFullMethod, javaCG2InputAndOutput);
         methodHandler4TypeAndValue.setFailCounter(failCounter);
         methodHandler4TypeAndValue.setParseMethodCallTypeValueFlag(true);
@@ -277,6 +291,7 @@ public class MethodHandler4Invoke extends AbstractMethodHandler {
         methodHandler4TypeAndValue.setOnlyAnalyseReturnTypeFlag(false);
         methodHandler4TypeAndValue.setFieldWithGetMethodNameSet(fieldWithGetMethodNameSet);
         methodHandler4TypeAndValue.setFieldWithSetMethodNameSet(fieldWithSetMethodNameSet);
+        methodHandler4TypeAndValue.setInvokeInstructionCalleeInfoCacheMap(invokeInstructionCalleeInfoCacheMap);
         if (inClinitMethod) {
             methodHandler4TypeAndValue.setInClinitMethod(true);
             methodHandler4TypeAndValue.setSfFieldInvokeInstructionMap(sfFieldInvokeInstructionMap);
@@ -297,8 +312,6 @@ public class MethodHandler4Invoke extends AbstractMethodHandler {
         if (!methodHandler4TypeAndValue.handleMethod()) {
             return false;
         }
-        // 在遍历指令之前创建
-        invokeInstructionPositionCallIdMap = new HashMap<>();
         return true;
     }
 
@@ -473,10 +486,13 @@ public class MethodHandler4Invoke extends AbstractMethodHandler {
 
     // 记录异常处理信息
     private void recordExceptionInfo() throws IOException {
-        if (!parseMethodCallTypeValueFlag) {
-            // 以下处理需要使用方法调用中被调用对象与参数的类型与值，假如开关未打开则不记录异常处理相关信息
-            return;
-        }
+        /*
+            以下处理不依赖parseMethodCallTypeValueFlag开关（2026-10-18 修正）
+            - 异常表来自字节码Code attribute的结构性数据，读取不需要符号执行
+            - try_min_call_id/try_max_call_id依赖invokeInstructionPositionCallIdMap，
+              该Map在方法调用指令处理时填充，所有解析模式（含兼容/仅类模式）均可用
+            - 原门控导致快速模式（类级兼容性检查）下method_catch为空，catch守护判定无法生效
+         */
         CodeExceptionGen[] codeExceptionGens = mg.getExceptionHandlers();
         if (codeExceptionGens.length <= 0) {
             return;
@@ -585,6 +601,11 @@ public class MethodHandler4Invoke extends AbstractMethodHandler {
 
     // 获取catch代码块的标识
     private String getCatchFlag(CatchInfo catchInfo, int catchEndPosition, int tryMinCallId, int tryMaxCallId, int catchMinCallId, int catchMaxCallId) {
+        if (methodHandler4TypeAndValue == null) {
+            // parse.method.call.type.value=false时methodHandler4TypeAndValue为null
+            // try-with-resource检测依赖类型与值解析，跳过（返回空标志当作普通catch处理，不影响异常类型与行号信息的记录）
+            return "";
+        }
         if (innerAnonymousClassFlag && JavaCG2CommonNameConstants.METHOD_NAME_CLINIT.equals(callerMethodName)) {
             // 当前类为内部类，且方法为<clinit>时，判断catch代码块是否为编译器生成的switch处理
             InstructionHandle tryStartIh = instructionList.findHandle(catchInfo.getFromPosition());
@@ -619,7 +640,7 @@ public class MethodHandler4Invoke extends AbstractMethodHandler {
                 return "";
             }
             INVOKEVIRTUAL catchInvokeVirtual = (INVOKEVIRTUAL) catchInvokeVirtualIh.getInstruction();
-            JavaCG2MethodInfo catchCalleeInfo = JavaCG2InstructionUtil.getCalleeMethodInfo(catchInvokeVirtual, cpg);
+            JavaCG2MethodInfo catchCalleeInfo = JavaCG2InstructionUtil.getCalleeMethodInfo(catchInvokeVirtual, cpg, invokeInstructionCalleeInfoCacheMap, catchInvokeVirtualIh.getPosition());
             // catch中的方法调用被调用方法应为 Throwable.addSuppressed(Throwable)
             if (!JavaCG2CommonNameConstants.CLASS_NAME_THROWABLE.equals(catchCalleeInfo.getClassName()) ||
                     !JavaCG2CommonNameConstants.METHOD_NAME_ADD_SUPPRESSED.equals(catchCalleeInfo.getMethodName()) ||
@@ -834,7 +855,7 @@ public class MethodHandler4Invoke extends AbstractMethodHandler {
         }
 
         Instruction invokeInstruction = ih.getInstruction();
-        JavaCG2MethodInfo calleeMethodInfo = JavaCG2InstructionUtil.getCalleeMethodInfo((InvokeInstruction) invokeInstruction, cpg);
+        JavaCG2MethodInfo calleeMethodInfo = JavaCG2InstructionUtil.getCalleeMethodInfo((InvokeInstruction) invokeInstruction, cpg, invokeInstructionCalleeInfoCacheMap, ih.getPosition());
         switch (invokeInstruction.getOpcode()) {
             case Const.INVOKEVIRTUAL:
                 // 处理INVOKEVIRTUAL指令
@@ -1079,7 +1100,7 @@ public class MethodHandler4Invoke extends AbstractMethodHandler {
 
             if (JavaCG2InstructionUtil.isMethodInvokeInstructionExcludeDynamic(nextOpcode)) {
                 // 向后找到非INVOKEDYNAMIC方法调用指令，记录对应的方法
-                JavaCG2MethodInfo nextCalleeMethodInfo = JavaCG2InstructionUtil.getCalleeMethodInfo((InvokeInstruction) nextInstruction, cpg);
+                JavaCG2MethodInfo nextCalleeMethodInfo = JavaCG2InstructionUtil.getCalleeMethodInfo((InvokeInstruction) nextInstruction, cpg, invokeInstructionCalleeInfoCacheMap, nextIh.getPosition());
                 nextCalleeFullMethod = JavaCG2ClassMethodUtil.formatFullMethod(nextCalleeMethodInfo);
                 break;
             }
@@ -1483,10 +1504,13 @@ public class MethodHandler4Invoke extends AbstractMethodHandler {
                                            Type calleeReturnType,
                                            JavaCG2CalleeObjTypeEnum objTypeEnum) {
         String usedCalleeClassName = calleeTypeRuntime != null ? calleeTypeRuntime : calleeClassName;
-        String calleeFullMethod = JavaCG2ClassMethodUtil.formatFullMethod(usedCalleeClassName, calleeMethodName, displayCalleeArgTypes);
-        // 判断当前方法调用是否需要忽略
-        if (javaCG2ElManager.checkIgnoreMethodCall(callTypeEnum.getType(), callerFullMethod, calleeFullMethod)) {
-            return null;
+        // 仅当配置了跳过记录方法调用的表达式时，才需要生成被调用方完整方法用于判断
+        if (javaCG2ElManager.hasIgnoreMethodCallExpression()) {
+            String calleeFullMethod = JavaCG2ClassMethodUtil.formatFullMethod(usedCalleeClassName, calleeMethodName, displayCalleeArgTypes);
+            // 判断当前方法调用是否需要忽略
+            if (javaCG2ElManager.checkIgnoreMethodCall(callTypeEnum.getType(), callerFullMethod, calleeFullMethod)) {
+                return null;
+            }
         }
 
         String rawReturnType = "";
@@ -1544,10 +1568,13 @@ public class MethodHandler4Invoke extends AbstractMethodHandler {
                                     String calleeMethodArgTypes,
                                     String calleeReturnType,
                                     int callerSourceLine) {
-        String calleeFullMethod = JavaCG2ClassMethodUtil.formatFullMethod(calleeClassName, calleeMethodName, calleeMethodArgTypes);
-        // 判断当前方法调用是否需要忽略
-        if (javaCG2ElManager.checkIgnoreMethodCall(methodCallType.getType(), callerFullMethod, calleeFullMethod)) {
-            return;
+        // 仅当配置了跳过记录方法调用的表达式时，才需要生成被调用方完整方法用于判断
+        if (javaCG2ElManager.hasIgnoreMethodCallExpression()) {
+            String calleeFullMethod = JavaCG2ClassMethodUtil.formatFullMethod(calleeClassName, calleeMethodName, calleeMethodArgTypes);
+            // 判断当前方法调用是否需要忽略
+            if (javaCG2ElManager.checkIgnoreMethodCall(methodCallType.getType(), callerFullMethod, calleeFullMethod)) {
+                return;
+            }
         }
 
         MethodCall methodCall = new MethodCall();
@@ -1887,7 +1914,8 @@ public class MethodHandler4Invoke extends AbstractMethodHandler {
         if (data == null) {
             return;
         }
-        String appendedData = JavaCG2FileUtil.appendFileColumn(
+        // 直接追加到StringBuilder，避免先生成整行的中间String
+        JavaCG2FileUtil.appendFileColumn(stringBuilder,
                 String.valueOf(methodCallId),
                 String.valueOf(argSeq),
                 String.valueOf(seq),
@@ -1901,7 +1929,7 @@ public class MethodHandler4Invoke extends AbstractMethodHandler {
                 callerFullMethod,
                 methodReturnType
         );
-        stringBuilder.append(appendedData).append(JavaCG2Constants.NEW_LINE);
+        stringBuilder.append(JavaCG2Constants.NEW_LINE);
     }
 
     // 处理方法调用可能的值

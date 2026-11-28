@@ -273,6 +273,28 @@ public class JavaCG2ElManager extends CommonElManager {
     }
 
     /**
+     * 是否配置了跳过记录方法调用的表达式
+     * 未配置时可以在调用方跳过生成调用方/被调用方完整方法等仅用于表达式判断的数据
+     *
+     * @return
+     */
+    public boolean hasIgnoreMethodCallExpression() {
+        return getElHandlerMap(JavaCG2ElConfigEnum.ECE_PARSE_IGNORE_METHOD_CALL).hasExpression();
+    }
+
+    /**
+     * 是否配置了合并目录文件（class/jar/war/其他）的忽略表达式
+     * 配置时使用jmod程序处理.jmod文件，保证与原有忽略逻辑一致
+     *
+     * @return
+     */
+    public boolean hasMergeDirIgnoreExpression() {
+        return getElHandlerMap(JavaCG2ElConfigEnum.ECE_MERGE_FILE_IGNORE_CLASS_IN_DIR).hasExpression()
+                || getElHandlerMap(JavaCG2ElConfigEnum.ECE_MERGE_FILE_IGNORE_JAR_IN_DIR).hasExpression()
+                || getElHandlerMap(JavaCG2ElConfigEnum.ECE_MERGE_FILE_IGNORE_OTHER_IN_DIR).hasExpression();
+    }
+
+    /**
      * 检查是否需要跳过记录方法调用
      *
      * @param methodCallType   方法调用类型

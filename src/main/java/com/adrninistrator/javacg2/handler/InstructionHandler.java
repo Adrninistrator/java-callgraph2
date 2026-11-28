@@ -102,6 +102,14 @@ public class InstructionHandler {
 
     private final LocalVariableTable localVariableTable;
 
+    /*
+        以下两个字段在构造时缓存，避免每次处理LOAD指令时调用 MethodGen.getArgumentTypes()
+        BCEL的 getArgumentTypes() 每次都会克隆数组，在LOAD指令中仅为获取长度会造成不必要的数组分配
+     */
+    private final int argumentTypesLength;
+
+    private final boolean staticMethod;
+
     private JavaCG2OperandStack stack;
 
     private JavaCG2LocalVariables locals;
@@ -148,8 +156,11 @@ public class InstructionHandler {
         this.frEqConversionMethodMap = javaCG2InputAndOutput.getJavaCG2ConfInfo().getFrEqConversionMethodMap();
         this.mg = mg;
         this.cpg = mg.getConstantPool();
-        this.callerFullMethod = JavaCG2ClassMethodUtil.formatFullMethod(mg.getClassName(), mg.getName(), mg.getArgumentTypes());
+        Type[] argumentTypes = mg.getArgumentTypes();
+        this.callerFullMethod = JavaCG2ClassMethodUtil.formatFullMethod(mg.getClassName(), mg.getName(), argumentTypes);
         this.callerMethodReturnType = mg.getReturnType().toString();
+        this.argumentTypesLength = argumentTypes.length;
+        this.staticMethod = mg.isStatic();
         this.localVariableTable = localVariableTable;
         this.stack = stack;
         this.locals = locals;
@@ -659,8 +670,11 @@ public class InstructionHandler {
         int loadIndex = loadInstruction.getIndex();
         if (locals.size() > loadIndex) {
             LocalVariableElement local = locals.get(loadIndex);
-            // 获取LOAD指令对应的方法参数序号
-            int argIndex = JavaCG2ByteCodeUtil.getArgIndexInMethod(mg, loadIndex);
+            // 获取LOAD指令对应的方法参数序号（使用构造时缓存的参数数量，避免getArgumentTypes()克隆数组）
+            int argIndex = loadIndex - (staticMethod ? 0 : 1);
+            if (argIndex >= argumentTypesLength) {
+                argIndex = -1;
+            }
             if (argIndex >= 0) {
                 // 当前LOAD指令是获取方法参数
                 VariableDataSourceMethodArg variableDataSourceMethodArg = new VariableDataSourceMethodArg(JavaCG2Constants.METHOD_CALL_ARGUMENTS_START_SEQ + argIndex,

@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * @author adrninistrator
@@ -58,40 +59,46 @@ public abstract class BaseConfigureWrapper {
         从配置文件中读取的内容
         key     文件名
         value   properties对象
+        使用线程安全的Map，支持并行解析时多线程读取配置参数
      */
-    private Map<String, Properties> propertiesMap = new HashMap<>();
+    private Map<String, Properties> propertiesMap = new ConcurrentHashMap<>();
 
     /*
         记录有被使用的主要配置
         key     文件名
         value   配置参数
+        使用线程安全的Map与Set，支持并行解析时多线程读取配置参数
      */
-    private Map<String, Set<MainConfigInterface>> usedMainConfigMap = new HashMap<>();
+    private Map<String, Set<MainConfigInterface>> usedMainConfigMap = new ConcurrentHashMap<>();
 
     /*
         记录有被使用的其他区分顺序配置
         元素内容  配置文件名（对应 OtherConfigInterface.getKey()）
+        使用线程安全的Set，支持并行解析时多线程读取配置参数
      */
-    private Set<String> usedOtherListConfigSet = new HashSet<>();
+    private Set<String> usedOtherListConfigSet = ConcurrentHashMap.newKeySet();
 
     /*
         记录有被使用的其他区分顺序配置
         元素内容  配置文件名（对应 OtherConfigInterface.getKey()）
+        使用线程安全的Set，支持并行解析时多线程读取配置参数
      */
-    private Set<String> usedOtherSetConfigSet = new HashSet<>();
+    private Set<String> usedOtherSetConfigSet = ConcurrentHashMap.newKeySet();
 
     /*
         记录有被使用的表达式配置
         元素内容  配置文件名（对应 ElConfigInterface.getKey()）
+        使用线程安全的Set，支持并行解析时多线程记录有使用的表达式配置
      */
-    private Set<String> usedElConfigSet = new HashSet<>();
+    private Set<String> usedElConfigSet = ConcurrentHashMap.newKeySet();
 
     /*
         主要配置文件中的参数
         key 参数名
         value 参数值
+        使用线程安全的Map，支持并行解析时多线程读取配置参数
      */
-    private Map<String, Object> mainConfigMap = new HashMap<>();
+    private Map<String, Object> mainConfigMap = new ConcurrentHashMap<>();
 
     /*
         不区分顺序的其他配置文件中的参数
@@ -111,8 +118,9 @@ public abstract class BaseConfigureWrapper {
         表达式配置
         key 表达式配置文件名
         value 表达式文本
+        使用线程安全的Map，支持并行解析时多线程读取配置参数
      */
-    private Map<String, String> elConfigMap = new HashMap<>();
+    private Map<String, String> elConfigMap = new ConcurrentHashMap<>();
 
     // 使用的配置文件根路径
     private String usedInputRootPath;
@@ -203,7 +211,7 @@ public abstract class BaseConfigureWrapper {
 
     // 记录有被使用的主要配置
     private void recordUsedMainConfig(MainConfigInterface mainConfig) {
-        Set<MainConfigInterface> usedMainConfigSet = usedMainConfigMap.computeIfAbsent(mainConfig.getFileName(), k -> new HashSet<>());
+        Set<MainConfigInterface> usedMainConfigSet = usedMainConfigMap.computeIfAbsent(mainConfig.getFileName(), k -> ConcurrentHashMap.newKeySet());
         usedMainConfigSet.add(mainConfig);
     }
 

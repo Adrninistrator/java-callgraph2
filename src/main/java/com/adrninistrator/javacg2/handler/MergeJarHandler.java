@@ -12,13 +12,18 @@ import com.adrninistrator.javacg2.el.manager.JavaCG2ElManager;
 import com.adrninistrator.javacg2.exceptions.JavaCG2RuntimeException;
 import com.adrninistrator.javacg2.util.JavaCG2FileUtil;
 import com.adrninistrator.javacg2.util.JavaCG2JarUtil;
+import com.adrninistrator.javacg2.util.JavaCG2JmodUtil;
 import com.adrninistrator.javacg2.util.JavaCG2RunProcessUtil;
 import com.adrninistrator.javacg2.util.JavaCG2Util;
 import net.lingala.zip4j.io.inputstream.ZipInputStream;
 import net.lingala.zip4j.io.outputstream.ZipOutputStream;
 import net.lingala.zip4j.model.LocalFileHeader;
 import net.lingala.zip4j.model.ZipParameters;
+import net.lingala.zip4j.model.enums.CompressionMethod;
+import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
+import org.apache.commons.compress.archivers.zip.ZipFile;
 import org.apache.commons.io.FileUtils;
+import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,11 +36,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * @author adrninistrator
@@ -58,9 +65,13 @@ public class MergeJarHandler {
     // 找到的jmod文件路径列表
     private final List<FilePathWithName> jmodFilePathWithNameList = new ArrayList<>();
 
-    // jmod文件解压后的路径列表
-    private final List<String> jmodExtractDirPathList = new ArrayList<>();
+    /*
+        jmod文件路径（canonical）对应的jar序号
+        在预处理阶段统一分配，保证与原有实现中jmod序号先于目录中找到的jar序号的顺序一致
+     */
+    private final Map<String, Integer> jmodFilePathJarNumMap = new HashMap<>();
 
+    
     private final JavaCG2ConfigureWrapper javaCG2ConfigureWrapper;
 
     private final List<String> jarOrDirPathList;
@@ -216,16 +227,22 @@ public class MergeJarHandler {
      * @return
      */
     private List<String> getJarPathListInJar(String jarFilePath) {
-        try (ZipInputStream zipInputStream = new ZipInputStream(new BufferedInputStream(new FileInputStream(jarFilePath)))) {
+        /*
+            仅需要读取entry名称，直接读取zip中央目录，避免使用ZipInputStream逐entry遍历
+            zip4j的ZipInputStream.getNextEntry()会完整解压（并校验CRC）上一个entry，即使不读取其内容
+            getEntriesInPhysicalOrder()的顺序与ZipInputStream读取entry的顺序一致
+         */
+        try (ZipFile zipFile = new ZipFile(new File(jarFilePath))) {
             List<String> jarPathList = new ArrayList<>();
-            LocalFileHeader fileHeader;
-            while ((fileHeader = zipInputStream.getNextEntry()) != null) {
-                if (fileHeader.isDirectory()) {
+            Enumeration<ZipArchiveEntry> entries = zipFile.getEntriesInPhysicalOrder();
+            while (entries.hasMoreElements()) {
+                ZipArchiveEntry entry = entries.nextElement();
+                if (entry.isDirectory()) {
                     continue;
                 }
 
-                if (StringUtils.endsWithIgnoreCase(fileHeader.getFileName(), JavaCG2Constants.EXT_JAR)) {
-                    jarPathList.add(fileHeader.getFileName());
+                if (StringUtils.endsWithIgnoreCase(entry.getName(), JavaCG2Constants.EXT_JAR)) {
+                    jarPathList.add(entry.getName());
                 }
             }
             return jarPathList;
@@ -267,8 +284,8 @@ public class MergeJarHandler {
             return null;
         }
 
-        // 处理jmod文件
-        if (!handleJmodFiles()) {
+        // 预处理jmod文件（jmod程序路径在需要回退时再解析）
+        if (!prepareJmodFiles()) {
             return null;
         }
 
@@ -322,12 +339,9 @@ public class MergeJarHandler {
                 }
             }
 
-            // 处理.jmod文件解压出来的目录，将其中的文件添加到目标jar文件中
-            for (String jmodExtractDirPath : jmodExtractDirPathList) {
-                File jmodExtractDir = new File(jmodExtractDirPath);
-                // 获得生成的jar文件中的目录名称
-                String dirNameInJar = genDirNameInJar(jmodExtractDir);
-                handlerDir(jmodExtractDir, dirNameInJar, jarFileInDirList, zos);
+            // 处理.jmod文件：Java方式优先，失败回退到jmod程序
+            if (!handleJmodFiles(zos, jarFileInDirList)) {
+                return null;
             }
 
             return newJarFile;
@@ -442,90 +456,165 @@ public class MergeJarHandler {
         return true;
     }
 
-    // 处理jmod文件
-    private boolean handleJmodFiles() {
+    // 预处理jmod文件：仅校验必需参数，jmod程序路径在需要回退时再解析
+    private boolean prepareJmodFiles() {
         if (jmodFilePathWithNameList.isEmpty()) {
             logger.info("未找到jmod文件，不需要处理");
             return true;
         }
-        logger.info("找到 {} 个jmod文件，开始处理 {}", jmodFilePathWithNameList.size(), StringUtils.join(jmodFilePathWithNameList, " "));
+        logger.info("找到 {} 个jmod文件，开始处理 {}", jmodFilePathWithNameList.size(),
+                StringUtils.join(jmodFilePathWithNameList.stream().map(FilePathWithName::getFilePath).collect(Collectors.toList()), " "));
         if (StringUtils.isBlank(outputRootPath)) {
             logger.error("需要处理jmod文件，缺少配置参数 {} 假如不需要处理jmod文件，请从指定的需要解析的文件范围中去掉，或者删除对应目录中的jmod文件",
                     JavaCG2ConfigKeyEnum.CKE_OUTPUT_ROOT_PATH.genConfigUsage());
             return false;
         }
-
-        String jmodProgramPath = javaCG2ConfigureWrapper.getMainConfig(JavaCG2ConfigKeyEnum.CKE_JMOD_PROGRAM_PATH);
-        if (StringUtils.isNotBlank(jmodProgramPath)) {
-            if (!JavaCG2FileUtil.isFileExists(jmodProgramPath)) {
-                logger.error("配置参数指定的jmod程序不存在 {} {}", jmodProgramPath, JavaCG2ConfigKeyEnum.CKE_OUTPUT_ROOT_PATH.genConfigUsage());
-                return false;
-            }
-        } else {
-            // 通过需要解析的jmod文件查找jmod程序
-            jmodProgramPath = getJmodProgramPathFromJmodFile();
-            if (jmodProgramPath == null) {
-                logger.error("通过需要解析的jmod文件未找到jmod程序，需要通过配置参数指定的jmod程序路径 {}", JavaCG2ConfigKeyEnum.CKE_OUTPUT_ROOT_PATH.genConfigUsage());
-                return false;
-            }
+        // 统一预分配jmod的jar序号，保证与原有实现中jmod序号先于目录中找到的jar序号的顺序一致
+        for (FilePathWithName jmodFilePathWithName : jmodFilePathWithNameList) {
+            String jmodCanonicalPath = JavaCG2FileUtil.getCanonicalPath(new File(jmodFilePathWithName.getFilePath()));
+            jmodFilePathJarNumMap.put(jmodCanonicalPath, jarNumCounter.addAndGet());
         }
-
-        // 解压.jmod文件
-        return extractJmodFiles(jmodProgramPath);
+        return true;
     }
 
-    // 解压.jmod文件
-    private boolean extractJmodFiles(String jmodProgramPath) {
-        String jmodFileExtractRootDirPath = JavaCG2FileUtil.addSeparator4FilePath(outputRootPath) + JavaCG2Constants.DIR_NAME_JAVACG2_JMOD_EXTRACT;
-        if (!JavaCG2FileUtil.isDirectoryExists(jmodFileExtractRootDirPath)) {
-            logger.error("创建解压.jmod文件的目录失败 {}", jmodFileExtractRootDirPath);
-            return false;
+    /*
+        处理jmod文件：
+        优先使用Java代码直接读取jmod（不调用外部jmod程序），失败时回退到原有jmod程序解压的方式
+     */
+    private boolean handleJmodFiles(ZipOutputStream zos, List<File> jarFileInDirList) throws IOException {
+        if (jmodFilePathWithNameList.isEmpty()) {
+            return true;
         }
-
+        String jmodProgramPath = null;
         for (FilePathWithName jmodFilePathWithName : jmodFilePathWithNameList) {
-            String jmodExtractDirPath = jmodFileExtractRootDirPath + File.separator + jmodFilePathWithName.getFileName();
-            if (JavaCG2FileUtil.isFileExists(jmodExtractDirPath)) {
-                logger.error(".jmod文件需要解压的目录存在同名文件 {}", jmodExtractDirPath);
-                return false;
+            File jmodFile = new File(jmodFilePathWithName.getFilePath());
+            String jmodCanonicalPath = JavaCG2FileUtil.getCanonicalPath(jmodFile);
+            Integer jarNumObj = jmodFilePathJarNumMap.get(jmodCanonicalPath);
+            int jarNum = jarNumObj != null ? jarNumObj : jarNumCounter.addAndGet();
+            String firstLevelDirName = JavaCG2JarUtil.genDirNameInJar(jarNum, JavaCG2Constants.DIR_NAME_CLASSES);
+            // 先按jmod文件路径记录序号，Java方式处理成功时使用
+            jarPathNumMap.put(jmodCanonicalPath, jarNum);
+
+            boolean handledByJava = false;
+            if (javaCG2ElManager.hasMergeDirIgnoreExpression()) {
+                logger.info("配置了合并目录文件的忽略表达式，.jmod文件使用jmod程序处理 {}", jmodCanonicalPath);
+            } else {
+                JavaCG2JmodUtil.PreparedJmod preparedJmod = null;
+                try {
+                    preparedJmod = JavaCG2JmodUtil.prepare(jmodFile);
+                } catch (UnsupportedOperationException e) {
+                    logger.warn("Java方式不支持处理当前.jmod文件，回退到jmod程序 {} {}", jmodCanonicalPath, e.getMessage());
+                } catch (Exception e) {
+                    logger.error("Java方式读取.jmod文件出现异常，回退到jmod程序 {}", jmodCanonicalPath, e);
+                }
+
+                if (preparedJmod != null) {
+                    try {
+                        long writtenBytes = JavaCG2JmodUtil.writePreparedJmod(preparedJmod, firstLevelDirName, zos);
+                        totalSize += writtenBytes;
+                        logger.info("使用Java方式处理.jmod文件 {} 完毕，写入 {} 字节", jmodCanonicalPath, writtenBytes);
+                        handledByJava = true;
+                    } catch (Exception e) {
+                        // 已经开始向目标jar写入时不回退，避免产生重复/不完整的entry
+                        logger.error("使用Java方式写入.jmod文件出现异常，终止合并 {}", jmodCanonicalPath, e);
+                        return false;
+                    } finally {
+                        try {
+                            preparedJmod.close();
+                        } catch (Exception e) {
+                            logger.error("关闭.jmod文件失败 {}", jmodCanonicalPath, e);
+                        }
+                    }
+                }
+            }
+            if (handledByJava) {
+                continue;
             }
 
-            if (JavaCG2FileUtil.isDirectoryExists(jmodExtractDirPath, false)) {
-                // 需要解压的目录已存在，删除
-                logger.info("删除已存在的.jmod文件需要解压的目录 {}", jmodExtractDirPath);
-                try {
-                    FileUtils.deleteDirectory(new File(jmodExtractDirPath));
-                } catch (Exception e) {
-                    logger.error("删除.jmod文件需要解压的已存在的目录失败 {}", jmodExtractDirPath);
+            // 回退到jmod程序
+            if (jmodProgramPath == null) {
+                jmodProgramPath = resolveJmodProgramPath();
+                if (jmodProgramPath == null) {
                     return false;
                 }
             }
-            logger.info("使用jmod程序 [{}] 解压.jmod文件 [{}] 到目录 [{}]", jmodProgramPath, jmodFilePathWithName.getFilePath(), jmodExtractDirPath);
-            String[] args = new String[]{
-                    JavaCG2RunProcessUtil.handleProcessArg(jmodProgramPath),
-                    "extract",
-                    "--dir",
-                    JavaCG2RunProcessUtil.handleProcessArg(jmodExtractDirPath),
-                    JavaCG2RunProcessUtil.handleProcessArg(jmodFilePathWithName.getFilePath())
-            };
-            if (!JavaCG2RunProcessUtil.runProcess(args)) {
-                logger.error("解压.jmod文件失败 {}", jmodFilePathWithName.getFilePath());
+            // 回退时记录解压后的classes目录序号，与原有行为一致
+            jarPathNumMap.remove(jmodCanonicalPath);
+            String classesDirCanonicalPath = extractOneJmodFile(jmodProgramPath, jmodFilePathWithName, jarNum);
+            if (classesDirCanonicalPath == null) {
                 return false;
             }
+            handlerDir(new File(classesDirCanonicalPath), firstLevelDirName, jarFileInDirList, zos);
+        }
+        return true;
+    }
 
-            // 检查解压后的classes目录
-            String jmodExtractClassesDirPath = jmodExtractDirPath + File.separator + JavaCG2Constants.DIR_NAME_CLASSES;
-            if (!JavaCG2FileUtil.isDirectoryExists(jmodExtractClassesDirPath, false)) {
-                logger.error("解压.jmod文件后的classes目录不存在 {} {}", jmodFilePathWithName.getFilePath(), jmodExtractClassesDirPath);
-                return false;
+    // 解析jmod程序路径
+    private String resolveJmodProgramPath() {
+        String jmodProgramPath = javaCG2ConfigureWrapper.getMainConfig(JavaCG2ConfigKeyEnum.CKE_JMOD_PROGRAM_PATH);
+        if (StringUtils.isNotBlank(jmodProgramPath)) {
+            if (!JavaCG2FileUtil.isFileExists(jmodProgramPath)) {
+                logger.error("配置参数指定的jmod程序不存在 {} {}", jmodProgramPath, JavaCG2ConfigKeyEnum.CKE_JMOD_PROGRAM_PATH.genConfigUsage());
+                return null;
             }
-            String jmodExtractClassesDirCanonicalPath = JavaCG2FileUtil.getCanonicalPath(jmodExtractClassesDirPath);
-            // 记录jmod文件解压后的路径
-            jmodExtractDirPathList.add(jmodExtractClassesDirCanonicalPath);
-            // 记录jar、war文件对应的序号
-            jarPathNumMap.put(jmodExtractClassesDirCanonicalPath, jarNumCounter.addAndGet());
+            return jmodProgramPath;
+        }
+        // 通过需要解析的jmod文件查找jmod程序
+        jmodProgramPath = getJmodProgramPathFromJmodFile();
+        if (jmodProgramPath == null) {
+            logger.error("Java方式无法处理jmod文件，且未找到jmod程序，需要通过配置参数指定的jmod程序路径（通常在JDK的bin目录下，Windows为jmod.exe，Linux为jmod） {}",
+                    JavaCG2ConfigKeyEnum.CKE_JMOD_PROGRAM_PATH.genConfigUsage());
+            return null;
+        }
+        return jmodProgramPath;
+    }
+
+    // 使用jmod程序解压一个jmod文件，返回解压后的classes目录路径
+    private String extractOneJmodFile(String jmodProgramPath, FilePathWithName jmodFilePathWithName, int jarNum) {
+        String jmodFileExtractRootDirPath = JavaCG2FileUtil.addSeparator4FilePath(outputRootPath) + JavaCG2Constants.DIR_NAME_JAVACG2_JMOD_EXTRACT;
+        if (!JavaCG2FileUtil.isDirectoryExists(jmodFileExtractRootDirPath)) {
+            logger.error("创建解压.jmod文件的目录失败 {}", jmodFileExtractRootDirPath);
+            return null;
         }
 
-        return true;
+        String jmodExtractDirPath = jmodFileExtractRootDirPath + File.separator + jmodFilePathWithName.getFileName();
+        if (JavaCG2FileUtil.isFileExists(jmodExtractDirPath)) {
+            logger.error(".jmod文件需要解压的目录存在同名文件 {}", jmodExtractDirPath);
+            return null;
+        }
+        if (JavaCG2FileUtil.isDirectoryExists(jmodExtractDirPath, false)) {
+            // 需要解压的目录已存在，删除
+            logger.info("删除已存在的.jmod文件需要解压的目录 {}", jmodExtractDirPath);
+            try {
+                FileUtils.deleteDirectory(new File(jmodExtractDirPath));
+            } catch (Exception e) {
+                logger.error("删除.jmod文件需要解压的已存在的目录失败 {}", jmodExtractDirPath);
+                return null;
+            }
+        }
+        logger.info("使用jmod程序 [{}] 解压.jmod文件 [{}] 到目录 [{}]", jmodProgramPath, jmodFilePathWithName.getFilePath(), jmodExtractDirPath);
+        String[] args = new String[]{
+                JavaCG2RunProcessUtil.handleProcessArg(jmodProgramPath),
+                "extract",
+                "--dir",
+                JavaCG2RunProcessUtil.handleProcessArg(jmodExtractDirPath),
+                JavaCG2RunProcessUtil.handleProcessArg(jmodFilePathWithName.getFilePath())
+        };
+        if (!JavaCG2RunProcessUtil.runProcess(args)) {
+            logger.error("解压.jmod文件失败 {}", jmodFilePathWithName.getFilePath());
+            return null;
+        }
+
+        // 检查解压后的classes目录
+        String jmodExtractClassesDirPath = jmodExtractDirPath + File.separator + JavaCG2Constants.DIR_NAME_CLASSES;
+        if (!JavaCG2FileUtil.isDirectoryExists(jmodExtractClassesDirPath, false)) {
+            logger.error("解压.jmod文件后的classes目录不存在 {} {}", jmodFilePathWithName.getFilePath(), jmodExtractClassesDirPath);
+            return null;
+        }
+        String jmodExtractClassesDirCanonicalPath = JavaCG2FileUtil.getCanonicalPath(jmodExtractClassesDirPath);
+        // 记录jar、war文件对应的序号
+        jarPathNumMap.put(jmodExtractClassesDirCanonicalPath, jarNum);
+        return jmodExtractClassesDirCanonicalPath;
     }
 
     // 通过需要解析的jmod文件查找jmod程序
@@ -671,12 +760,17 @@ public class MergeJarHandler {
             }
 
             // 处理jar、war文件中的一个非jar文件
+            // 合并后的jar文件使用STORED（不压缩）方式写入，减少合并时压缩的CPU开销，以及后续解析阶段读取时的解压开销
+            // STORED方式需要预先知道数据长度，需要先将数据读入内存
+            byte[] entryData = IOUtils.toByteArray(zipInputStream);
             ZipParameters zipParameters = new ZipParameters();
+            zipParameters.setCompressionMethod(CompressionMethod.STORE);
+            zipParameters.setEntrySize(entryData.length);
             zipParameters.setFileNameInZip(firstLevelDirName + JavaCG2Constants.FLAG_SLASH + jarEntryPath);
             targetZos.putNextEntry(zipParameters);
 
             // 向目标jar文件写入数据
-            addInput2Jar(zipInputStream, targetZos);
+            writeData2Jar(entryData, targetZos);
         }
     }
 
@@ -686,21 +780,23 @@ public class MergeJarHandler {
      * @return false: 不是 multi-release JAR 文件 true: 是 multi-release JAR 文件
      */
     private boolean checkMultiReleaseJarFile(String jarPath) {
-        LocalFileHeader fileHeader;
-        try (ZipInputStream zipInputStream = new ZipInputStream(new BufferedInputStream(new FileInputStream(jarPath)))) {
-            while ((fileHeader = zipInputStream.getNextEntry()) != null) {
-                if (!fileHeader.isDirectory()) {
-                    if (JavaCG2Constants.META_INF_MANIFEST.equals(fileHeader.getFileName())) {
-                        // 找到 META-INF/MANIFEST.MF 文件，判断是否为Multi-release JAR
-                        return JavaCG2JarUtil.checkMultiReleaseJar(zipInputStream);
-                    }
-                }
+        /*
+            仅需要读取 META-INF/MANIFEST.MF 文件的内容，直接从zip中央目录定位并读取该entry
+            避免使用ZipInputStream遍历全部entry（zip4j的getNextEntry()会完整解压上一个entry）
+         */
+        try (ZipFile zipFile = new ZipFile(new File(jarPath))) {
+            ZipArchiveEntry manifestEntry = zipFile.getEntry(JavaCG2Constants.META_INF_MANIFEST);
+            if (manifestEntry == null) {
+                return false;
+            }
+            // 找到 META-INF/MANIFEST.MF 文件，判断是否为Multi-release JAR
+            try (InputStream inputStream = zipFile.getInputStream(manifestEntry)) {
+                return JavaCG2JarUtil.checkMultiReleaseJar(inputStream);
             }
         } catch (Exception e) {
             logger.error("error ", e);
             throw new JavaCG2RuntimeException("检查是否为 multi-release JAR 文件出现异常");
         }
-        return false;
     }
 
     /**
@@ -791,7 +887,7 @@ public class MergeJarHandler {
         List<Integer> versionList = new ArrayList<>();
         for (Integer version : classInJarMetaInfVersionsPathMap.keySet()) {
             if (version <= jdkRuntimeMajorVersion) {
-                versionList.add(jdkRuntimeMajorVersion);
+                versionList.add(version);
             }
         }
         versionList.sort(Collections.reverseOrder());
@@ -882,14 +978,20 @@ public class MergeJarHandler {
             String filePathTail = StringUtils.substringAfter(filePath, JavaCG2Constants.FLAG_SLASH);
             String newFilePath = firstLevelDirName + JavaCG2Constants.FLAG_SLASH + filePathTail;
 
+            // 合并后的jar文件使用STORED（不压缩）方式写入，减少合并时压缩的CPU开销，以及后续解析阶段读取时的解压开销
+            // STORED方式需要预先知道数据长度，需要先将数据读入内存
+            byte[] entryData;
+            try (InputStream inputStream = new FileInputStream(nonJarFileList.get(i))) {
+                entryData = IOUtils.toByteArray(inputStream);
+            }
             ZipParameters zipParameters = new ZipParameters();
+            zipParameters.setCompressionMethod(CompressionMethod.STORE);
+            zipParameters.setEntrySize(entryData.length);
             zipParameters.setFileNameInZip(newFilePath);
             targetZos.putNextEntry(zipParameters);
 
             // 向目标jar文件写入数据
-            try (InputStream inputStream = new FileInputStream(nonJarFileList.get(i))) {
-                addInput2Jar(inputStream, targetZos);
-            }
+            writeData2Jar(entryData, targetZos);
         }
     }
 
@@ -928,6 +1030,13 @@ public class MergeJarHandler {
             targetZos.write(data, 0, len);
             totalSize += len;
         }
+        targetZos.closeEntry();
+    }
+
+    // 向目标jar文件写入数据，使用STORED（不压缩）方式
+    private void writeData2Jar(byte[] entryData, ZipOutputStream targetZos) throws IOException {
+        targetZos.write(entryData);
+        totalSize += entryData.length;
         targetZos.closeEntry();
     }
 

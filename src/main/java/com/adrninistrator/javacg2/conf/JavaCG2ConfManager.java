@@ -70,6 +70,28 @@ public class JavaCG2ConfManager {
         }
         javaCG2ConfInfo.setParseOnlyClassMode(parseOnlyClassMode);
 
+        int parseThreadNum = javaCG2ConfigureWrapper.getMainConfig(JavaCG2ConfigKeyEnum.CKE_PARSE_THREAD_NUM);
+        if (parseThreadNum == 0) {
+            // 参数值为0时自动设置并行线程数量：取 min(4, 机器逻辑CPU数量)，与历史实测的最优线程数一致
+            int cpuNum = Runtime.getRuntime().availableProcessors();
+            parseThreadNum = Math.min(4, cpuNum);
+            logger.info("参数 {} 值为0，自动设置并行线程数量为 {}（min(4, 逻辑CPU数量 {}））",
+                    JavaCG2ConfigKeyEnum.CKE_PARSE_THREAD_NUM.getKey(), parseThreadNum, cpuNum);
+        } else if (parseThreadNum < 0) {
+            String parseThreadNumError = String.format("配置文件 %s 中的 %s 参数值非法 %s，使用默认值1，即串行解析",
+                    JavaCG2ConfigKeyEnum.CKE_PARSE_THREAD_NUM.getFileName(), JavaCG2ConfigKeyEnum.CKE_PARSE_THREAD_NUM.getKey(), parseThreadNum);
+            logger.warn("{}", parseThreadNumError);
+            parseThreadNum = 1;
+        } else if (parseThreadNum > 1) {
+            int cpuNum = Runtime.getRuntime().availableProcessors();
+            if (parseThreadNum > cpuNum) {
+                logger.warn("参数 {} 设置的并行线程数量 {} 大于机器逻辑CPU数量 {}，可能无法获得预期加速效果，建议使用0（自动）或不超过CPU数量",
+                        JavaCG2ConfigKeyEnum.CKE_PARSE_THREAD_NUM.getKey(), parseThreadNum, cpuNum);
+            }
+            logger.info("解析jar包中的文件（正式处理阶段）使用的并行线程数量: {}", parseThreadNum);
+        }
+        javaCG2ConfInfo.setParseThreadNum(parseThreadNum);
+
         return javaCG2ConfInfo;
     }
 

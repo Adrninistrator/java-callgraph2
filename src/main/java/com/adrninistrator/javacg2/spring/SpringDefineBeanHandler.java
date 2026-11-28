@@ -5,13 +5,14 @@ import com.adrninistrator.javacg2.dto.counter.JavaCG2Counter;
 import com.adrninistrator.javacg2.dto.inputoutput.JavaCG2InputAndOutput;
 import com.adrninistrator.javacg2.dto.spring.SpringBeanInJava;
 import com.adrninistrator.javacg2.handler.MethodHandler4TypeAndValue;
+import com.adrninistrator.javacg2.parser.PreHandleSpringAnnotationInfo;
+import com.adrninistrator.javacg2.parser.PreHandleSpringClassInfo;
 import com.adrninistrator.javacg2.util.JavaCG2AnnotationUtil;
 import com.adrninistrator.javacg2.util.JavaCG2ClassMethodUtil;
 import com.adrninistrator.javacg2.util.JavaCG2SpringUtil;
 import org.apache.bcel.classfile.AnnotationEntry;
 import org.apache.bcel.classfile.JavaClass;
 import org.apache.bcel.classfile.Method;
-import org.apache.bcel.classfile.Utility;
 import org.apache.bcel.generic.ConstantPoolGen;
 import org.apache.bcel.generic.MethodGen;
 import org.apache.commons.lang3.StringUtils;
@@ -20,6 +21,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * @author adrninistrator
@@ -55,7 +57,8 @@ public class SpringDefineBeanHandler {
             // 判断是否为Spring Component相关注解
             if (JavaCG2SpringUtil.checkComponentAnnotation(annotationType)) {
                 // 处理类上的Spring Component相关注解
-                handleSpringComponentAnnotation(annotationEntry, javaClass.getClassName());
+                String valueAttributeValue = JavaCG2AnnotationUtil.getAnnotationAttributeStringValue(annotationEntry, SpringAnnotationConstants.ANNOTATION_ATTRIBUTE_VALUE);
+                handleSpringComponentAnnotation(javaClass.getClassName(), JavaCG2SpringUtil.typeSignatureToClassName(annotationType), valueAttributeValue);
                 continue;
             }
 
@@ -69,16 +72,49 @@ public class SpringDefineBeanHandler {
         return true;
     }
 
+    /**
+     * 处理通过元注解（自定义注解上标注了@Component/@Service等）定义的Spring Bean信息
+     * 需在第一遍预处理完成后调用，此时已收集到全部注解类的元注解信息
+     *
+     * @param springClassInfoList  预处理阶段记录的类及其注解信息
+     * @param annotationParentsMap 注解类名 -> 该注解类上标注的注解类名集合
+     * @return
+     */
+    public boolean recordMetaComponentInfo(List<PreHandleSpringClassInfo> springClassInfoList, Map<String, Set<String>> annotationParentsMap) {
+        if (springClassInfoList == null || springClassInfoList.isEmpty() || annotationParentsMap == null || annotationParentsMap.isEmpty()) {
+            return true;
+        }
+        for (PreHandleSpringClassInfo springClassInfo : springClassInfoList) {
+            // 类上已有直接识别的Component注解时，已在前面的处理中记录，不重复处理
+            boolean directComponent = false;
+            for (PreHandleSpringAnnotationInfo annotationInfo : springClassInfo.getAnnotationInfoList()) {
+                if (JavaCG2SpringUtil.checkComponentAnnotation(annotationInfo.getAnnotationType())) {
+                    directComponent = true;
+                    break;
+                }
+            }
+            if (directComponent) {
+                continue;
+            }
+
+            for (PreHandleSpringAnnotationInfo annotationInfo : springClassInfo.getAnnotationInfoList()) {
+                if (JavaCG2SpringUtil.checkComponentAnnotationWithMeta(annotationInfo.getAnnotationType(), annotationParentsMap)) {
+                    handleSpringComponentAnnotation(springClassInfo.getClassName(), annotationInfo.getAnnotationClassName(), annotationInfo.getValue());
+                    break;
+                }
+            }
+        }
+        return true;
+    }
+
     // 处理类上的Spring Component相关注解
-    private void handleSpringComponentAnnotation(AnnotationEntry annotationEntry, String className) {
+    private void handleSpringComponentAnnotation(String className, String annotationClassName, String valueAttributeValue) {
         SpringBeanInJava springBeanInJava = new SpringBeanInJava();
         springBeanInJava.setClassNameList(Collections.singletonList(className));
-        String annotationClassName = Utility.typeSignatureToString(annotationEntry.getAnnotationType(), false);
         springBeanInJava.setAnnotationClassName(annotationClassName);
         springBeanInJava.setDefineClassName(className);
 
         // 若Component相关注解的value属性值非空，则作为Bean名称使用
-        String valueAttributeValue = JavaCG2AnnotationUtil.getAnnotationAttributeStringValue(annotationEntry, SpringAnnotationConstants.ANNOTATION_ATTRIBUTE_VALUE);
         if (StringUtils.isNotBlank(valueAttributeValue)) {
             springBeanInJavaMap.put(valueAttributeValue, springBeanInJava);
             return;

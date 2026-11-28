@@ -18,6 +18,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * @author adrninistrator
@@ -71,8 +72,9 @@ public class UseSpringBeanByAnnotationHandler {
             value:  内层Map
                     key:    字段名称
                     value:  字段匹配的Spring Bean类型列表
+        正式处理阶段会写入当前Map（缓存查询结果），使用线程安全的Map，支持并行解析时多线程访问
      */
-    private final Map<String, Map<String, List<String>>> classAutowiredFieldMatchedTypeMap = new HashMap<>(100);
+    private final Map<String, Map<String, List<String>>> classAutowiredFieldMatchedTypeMap = new ConcurrentHashMap<>(100);
 
     // 是否有通过注解使用Spring Bean
     private boolean useSpringBean = false;
@@ -139,15 +141,19 @@ public class UseSpringBeanByAnnotationHandler {
         AnnotationEntry injectAnnotationEntry = null;
 
         for (AnnotationEntry annotationEntry : field.getAnnotationEntries()) {
-            if (SpringAnnotationConstants.ANNOTATION_TYPE_RESOURCE.equals(annotationEntry.getAnnotationType())) {
+            String annotationType = annotationEntry.getAnnotationType();
+            if (SpringAnnotationConstants.ANNOTATION_TYPE_RESOURCE.equals(annotationType)
+                    || SpringAnnotationConstants.ANNOTATION_TYPE_RESOURCE_JAKARTA.equals(annotationType)) {
                 resourceAnnotationEntry = annotationEntry;
-            } else if (SpringAnnotationConstants.ANNOTATION_TYPE_AUTOWIRED.equals(annotationEntry.getAnnotationType())) {
+            } else if (SpringAnnotationConstants.ANNOTATION_TYPE_AUTOWIRED.equals(annotationType)) {
                 autowiredAnnotationEntry = annotationEntry;
-            } else if (SpringAnnotationConstants.ANNOTATION_TYPE_QUALIFIER.equals(annotationEntry.getAnnotationType())) {
+            } else if (SpringAnnotationConstants.ANNOTATION_TYPE_QUALIFIER.equals(annotationType)) {
                 qualifierAnnotationEntry = annotationEntry;
-            } else if (SpringAnnotationConstants.ANNOTATION_TYPE_NAMED.equals(annotationEntry.getAnnotationType())) {
+            } else if (SpringAnnotationConstants.ANNOTATION_TYPE_NAMED.equals(annotationType)
+                    || SpringAnnotationConstants.ANNOTATION_TYPE_NAMED_JAKARTA.equals(annotationType)) {
                 namedAnnotationEntry = annotationEntry;
-            } else if (SpringAnnotationConstants.ANNOTATION_TYPE_INJECT.equals(annotationEntry.getAnnotationType())) {
+            } else if (SpringAnnotationConstants.ANNOTATION_TYPE_INJECT.equals(annotationType)
+                    || SpringAnnotationConstants.ANNOTATION_TYPE_INJECT_JAKARTA.equals(annotationType)) {
                 injectAnnotationEntry = annotationEntry;
             }
         }
@@ -307,7 +313,8 @@ public class UseSpringBeanByAnnotationHandler {
         }
 
         // 判断当前类的当前字段匹配的Spring Bean类型是否有处理过，若有则直接使用
-        Map<String, List<String>> autowiredFieldMatchedTypeMap = classAutowiredFieldMatchedTypeMap.computeIfAbsent(className, k -> new HashMap<>());
+        // 当前缓存Map会在并行解析时被多线程访问，计算结果固定，多线程重复计算结果相同
+        Map<String, List<String>> autowiredFieldMatchedTypeMap = classAutowiredFieldMatchedTypeMap.computeIfAbsent(className, k -> new ConcurrentHashMap<>(4));
         List<String> cachedMatchedTypeList = autowiredFieldMatchedTypeMap.get(fieldName);
         if (cachedMatchedTypeList != null) {
             return cachedMatchedTypeList;
@@ -333,8 +340,8 @@ public class UseSpringBeanByAnnotationHandler {
         }
 
         // 记录当前类的当前字段匹配的Spring Bean类型
-        autowiredFieldMatchedTypeMap.put(fieldName, matchedSpringBeanTypeList);
-        return matchedSpringBeanTypeList;
+        List<String> preMatchedTypeList = autowiredFieldMatchedTypeMap.putIfAbsent(fieldName, Collections.unmodifiableList(matchedSpringBeanTypeList));
+        return preMatchedTypeList != null ? preMatchedTypeList : matchedSpringBeanTypeList;
     }
 
     /**

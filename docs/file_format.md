@@ -93,6 +93,7 @@ class_reference
 |1|引用的完整类名|
 |2|被引用的完整类名|
 |3|类所在的jar文件序号|
+|4|引用位置（多个以,分隔：supertype/field_type/method_signature/annotation/method_body）|
 
 ## 1.5. 类的签名中的泛型信息
 
@@ -154,6 +155,7 @@ dup_class_reference
 |1|引用的完整类名|
 |2|被引用的完整类名|
 |3|类所在的jar文件序号|
+|4|引用位置（多个以,分隔：supertype/field_type/method_signature/annotation/method_body）|
 
 ## 1.8. 重复同名类的字段的信息
 
@@ -650,7 +652,27 @@ method_call
 |12|被调用方法jar文件序号|
 |13|描述信息，默认为空|
 
-## 1.29. 方法调用的信息
+## 1.29. 方法调用被调用对象为非静态字段时的实际类型（运行时多态）
+
+- 文件名
+
+method_call_field_actual_type
+
+- 文件说明
+
+方法调用被调用对象为非静态字段时的实际类型（运行时多态），当字段声明类型与实际类型不同时记录，每个实际类型生成一行
+
+- 文件各列内容说明
+
+|序号|说明|
+|---|---|
+|1|调用方，完整方法（类名+方法名+参数）|
+|2|方法调用指令对应的代码行号|
+|3|被调用方字段声明类型|
+|4|被调用方字段名称|
+|5|被调用方字段实际类型（运行时多态，与声明类型不同才记录，多个实际类型每个一行）|
+
+## 1.30. 方法调用的信息
 
 - 文件名
 
@@ -677,7 +699,7 @@ method_call_info
 |11|调用方，完整方法（类名+方法名+参数）|
 |12|方法返回类型，包含数组标志|
 
-## 1.30. 方法调用使用方法调用返回值
+## 1.31. 方法调用使用方法调用返回值
 
 - 文件名
 
@@ -701,7 +723,7 @@ method_call_method_call_return
 |6|被调用方，完整方法（类名+方法名+参数）|
 |7|被调用方，方法返回类型，包含数组标志|
 
-## 1.31. 方法调用使用非静态字段信息
+## 1.32. 方法调用使用非静态字段信息
 
 - 文件名
 
@@ -726,7 +748,7 @@ method_call_non_static_field
 |7|调用方，完整方法（类名+方法名+参数）|
 |8|调用方，方法返回类型，包含数组标志|
 
-## 1.32. 方法调用被调用对象的原始类型
+## 1.33. 方法调用被调用对象的原始类型
 
 - 文件名
 
@@ -743,7 +765,7 @@ method_call_raw_callee
 |1|方法调用序号，从1开始|
 |2|原始的被调用完整类名|
 
-## 1.33. 方法调用使用静态字段信息
+## 1.34. 方法调用使用静态字段信息
 
 - 文件名
 
@@ -768,7 +790,7 @@ method_call_static_field
 |7|调用方，完整方法（类名+方法名+参数）|
 |8|调用方，方法返回类型，包含数组标志|
 
-## 1.34. 方法调用使用静态字段方法调用返回值
+## 1.35. 方法调用使用静态字段方法调用返回值
 
 - 文件名
 
@@ -797,7 +819,7 @@ method_call_static_field_mcr
 |9|调用方，完整方法（类名+方法名+参数）|
 |10|调用方，方法返回类型，包含数组标志|
 
-## 1.35. 方法的catch信息
+## 1.36. 方法的catch信息
 
 - 文件名
 
@@ -826,7 +848,7 @@ method_catch
 |13|catch代码块最小方法调用ID|
 |14|catch代码块最大方法调用ID|
 
-## 1.36. 方法的finally信息
+## 1.37. 方法的finally信息
 
 - 文件名
 
@@ -849,7 +871,7 @@ method_finally
 |7|try或catch代码块最大方法调用ID|
 |8|finally代码块开始代码行号|
 
-## 1.37. 方法的信息
+## 1.38. 方法的信息
 
 - 文件名
 
@@ -872,7 +894,7 @@ method_info
 |7|方法指令的HASH值（MD5），可能为空字符串|
 |8|方法所在的jar文件序号|
 
-## 1.38. 方法代码行号
+## 1.39. 方法代码行号
 
 - 文件名
 
@@ -891,7 +913,7 @@ method_line_number
 |3|起始代码行号|
 |4|结束代码行号|
 
-## 1.39. 方法返回值对应的参数序号
+## 1.40. 方法返回值对应的参数序号
 
 - 文件名
 
@@ -910,7 +932,7 @@ method_return_arg_seq
 |3|方法返回值对应的方法参数序号，从0开始|
 |4|是否返回等值转换前的方法参数，1:是，0:否|
 
-## 1.40. 方法返回值对应的方法调用ID
+## 1.41. 方法返回值对应的方法调用ID
 
 - 文件名
 
@@ -929,7 +951,7 @@ method_return_call_id
 |3|方法返回值对应的方法调用序号，从1开始|
 |4|是否返回等值转换前的方法调用，1:是，0:否|
 
-## 1.41. 方法返回的常量值（含null）
+## 1.42. 方法返回的常量值（含null）
 
 - 文件名
 
@@ -950,7 +972,7 @@ method_return_const_value
 |5|常量值是否有进行BASE64编码，1:是，0:否|
 |6|常量的值|
 
-## 1.42. 方法返回的字段（含枚举）
+## 1.43. 方法返回的字段（含枚举）
 
 - 文件名
 
@@ -974,7 +996,7 @@ method_return_field_info
 |8|方法返回的字段数组类型的维度，为0代表不是数组类型|
 |9|方法返回的字段名称|
 
-## 1.43. 方法返回集合中涉及的泛型类型
+## 1.44. 方法返回集合中涉及的泛型类型
 
 - 文件名
 
@@ -1003,7 +1025,7 @@ method_return_generics_type
 |9|方法返回类型中的泛型通配符引用的类型|
 |10|方法返回类型中的泛型类型分类，J:JDK中的类型，C:自定义类型|
 
-## 1.44. 方法通过throw抛出的异常信息
+## 1.45. 方法通过throw抛出的异常信息
 
 - 文件名
 
@@ -1028,7 +1050,7 @@ method_throw
 |9|抛出异常对应的catch的异常对象变量名称|
 |10|抛出异常属于方法调用返回值时，对应的方法调用ID|
 
-## 1.45. MyBatis的resultMap中的信息（使用MySQL）
+## 1.46. MyBatis的resultMap中的信息（使用MySQL）
 
 - 文件名
 
@@ -1049,7 +1071,7 @@ mybatis_ms_column
 |5|数据库字段类型|
 |6|MyBatis XML文件路径|
 
-## 1.46. MyBatis的Entity与Mapper、表名（使用MySQL）
+## 1.47. MyBatis的Entity与Mapper、表名（使用MySQL）
 
 - 文件名
 
@@ -1068,7 +1090,7 @@ mybatis_ms_entity
 |3|数据库表名|
 |4|MyBatis XML文件路径|
 
-## 1.47. MyBatis XML的sql、Mapper相关信息（使用MySQL）
+## 1.48. MyBatis XML的sql、Mapper相关信息（使用MySQL）
 
 - 文件名
 
@@ -1090,7 +1112,7 @@ mybatis_ms_formated_sql
 |6|MyBatis XML文件路径|
 |7|XML的resultMap ID|
 
-## 1.48. 使用MyBatis时get/set方法所关联的数据库信息（使用MySQL）
+## 1.49. 使用MyBatis时get/set方法所关联的数据库信息（使用MySQL）
 
 - 文件名
 
@@ -1114,7 +1136,7 @@ mybatis_ms_get_set
 |8|数据库字段名（MyBatis XML中可能使用函数，长度需要长一些）|
 |9|MyBatis字段与Java代码字段关联方式描述，参考 MyBatisColumnRelateDescEnum 枚举类|
 
-## 1.49. MyBatis的XML中select的字段信息（使用MySQL）
+## 1.50. MyBatis的XML中select的字段信息（使用MySQL）
 
 - 文件名
 
@@ -1135,7 +1157,7 @@ mybatis_ms_select_column
 |5|数据库字段赋值的参数名称|
 |6|MyBatis XML文件路径|
 
-## 1.50. MyBatis的XML中update set子句的字段信息（使用MySQL）
+## 1.51. MyBatis的XML中update set子句的字段信息（使用MySQL）
 
 - 文件名
 
@@ -1156,7 +1178,7 @@ mybatis_ms_set_column
 |5|数据库字段赋值的参数名称|
 |6|MyBatis XML文件路径|
 
-## 1.51. MyBatis Mapper方法操作的数据库表信息（使用MySQL）
+## 1.52. MyBatis Mapper方法操作的数据库表信息（使用MySQL）
 
 - 文件名
 
@@ -1177,7 +1199,7 @@ mybatis_ms_table
 |5|数据库表名|
 |6|MyBatis XML文件路径|
 
-## 1.52. MyBatis的XML中where子句的字段信息（使用MySQL）
+## 1.53. MyBatis的XML中where子句的字段信息（使用MySQL）
 
 - 文件名
 
@@ -1200,7 +1222,7 @@ mybatis_ms_where_column
 |7|数据库字段用于比较的参数的使用方式，#/$|
 |8|MyBatis XML文件路径|
 
-## 1.53. MyBatis Mapper方法写的数据库表信息（使用MySQL）
+## 1.54. MyBatis Mapper方法写的数据库表信息（使用MySQL）
 
 - 文件名
 
@@ -1220,7 +1242,7 @@ mybatis_ms_write_table
 |4|数据库表名|
 |5|MyBatis XML文件路径|
 
-## 1.54. 包名信息
+## 1.55. 包名信息
 
 - 文件名
 
@@ -1239,7 +1261,7 @@ package_info
 |3|类所在的jar文件序号|
 |4|jar文件名|
 
-## 1.55. 解析jar文件时获取的自定义数据
+## 1.56. 解析jar文件时获取的自定义数据
 
 - 文件名
 
@@ -1257,7 +1279,7 @@ parsed_custom_data
 |2|数据的key，格式没有限制|
 |3|数据内容，格式没有限制|
 
-## 1.56. properties文件配置内容
+## 1.57. properties文件配置内容
 
 - 文件名
 
@@ -1276,7 +1298,7 @@ properties_conf
 |3|properties配置名称|
 |4|properties配置内容|
 
-## 1.57. dto的set方法及字段
+## 1.58. dto的set方法及字段
 
 - 文件名
 
@@ -1299,7 +1321,7 @@ dto的set方法的信息，包含对应的字段信息
 |7|完整方法（类名+方法名+参数）|
 |8|方法返回类型，包含数组标志|
 
-## 1.58. dto的set方法被调用时的赋值信息
+## 1.59. dto的set方法被调用时的赋值信息
 
 - 文件名
 
@@ -1331,7 +1353,7 @@ set_method_assign_info
 |16|set方法被调用时的赋值信息|
 |17|是否属于等值转换前的数据，1:是，0:否|
 
-## 1.59. static、final字段初始化方法信息（含枚举）
+## 1.60. static、final字段初始化方法信息（含枚举）
 
 - 文件名
 
@@ -1358,7 +1380,7 @@ static、final字段在初始化时使用方法调用的返回值，保存这些
 |7|初始化方法被调类名|
 |8|初始化方法被调用方法名|
 
-## 1.60. Spring AOP advice影响的方法信息
+## 1.61. Spring AOP advice影响的方法信息
 
 - 文件名
 
@@ -1390,7 +1412,7 @@ spring_aop_advice_affected_method
 |16|影响的方法的返回类型|
 |17|影响的方法hash+字节数|
 
-## 1.61. Spring AOP advice Around信息
+## 1.62. Spring AOP advice Around信息
 
 - 文件名
 
@@ -1410,7 +1432,7 @@ spring_aop_advice_around
 |4|advice方法hash+字节数|
 |5|调用ProceedingJoinPoint.proceed()方法调用序号，从1开始|
 
-## 1.62. Java代码中定义的Spring AOP Advice
+## 1.63. Java代码中定义的Spring AOP Advice
 
 - 文件名
 
@@ -1431,7 +1453,7 @@ spring_aop_advice_java
 |5|pointcut表达式|
 |6|aspect排序数值|
 
-## 1.63. Spring AOP advice信息，在XML中定义
+## 1.64. Spring AOP advice信息，在XML中定义
 
 - 文件名
 
@@ -1454,7 +1476,7 @@ spring_aop_advice_xml
 |7|aspect排序数值|
 |8|XML文件路径|
 
-## 1.64. Java代码中定义的Spring AOP Aspect
+## 1.65. Java代码中定义的Spring AOP Aspect
 
 - 文件名
 
@@ -1471,7 +1493,7 @@ spring_aop_aspect_java
 |1|aspect排序数值|
 |2|aspect在Java代码中定义时所在的类名|
 
-## 1.65. Spring AOP aspect信息，在XML中定义
+## 1.66. Spring AOP aspect信息，在XML中定义
 
 - 文件名
 
@@ -1490,7 +1512,7 @@ spring_aop_aspect_xml
 |3|aspect排序数值|
 |4|XML文件路径|
 
-## 1.66. Java代码中定义的Spring AOP Pointcut
+## 1.67. Java代码中定义的Spring AOP Pointcut
 
 - 文件名
 
@@ -1508,7 +1530,7 @@ spring_aop_pointcut_java
 |2|pointcut表达式|
 |3|pointcut在Java代码中定义时所在的完整方法|
 
-## 1.67. Spring AOP pointcut信息，在XML中定义
+## 1.68. Spring AOP pointcut信息，在XML中定义
 
 - 文件名
 
@@ -1527,7 +1549,7 @@ spring_aop_pointcut_xml
 |3|pointcut表达式|
 |4|XML文件路径|
 
-## 1.68. Spring Bean信息
+## 1.69. Spring Bean信息
 
 - 文件名
 
@@ -1549,7 +1571,7 @@ Spring Bean信息，包括Bean的名称及完整类名
 |6|在Java代码中定义时对应的注解类名|
 |7|在Java代码中定义时所在的类名，或在XML中定义时对应的文件路径|
 
-## 1.69. Spring Controller信息
+## 1.70. Spring Controller信息
 
 - 文件名
 
@@ -1581,7 +1603,26 @@ spring_controller
 |12|完整方法（类名+方法名+参数）|
 |13|方法返回类型，包含数组标志|
 
-## 1.70. Java代码中定义的Spring的包扫描路径
+## 1.71. Spring依赖注入字段信息
+
+- 文件名
+
+spring_di_field
+
+- 文件说明
+
+Spring依赖注入字段信息，包括字段的声明类型与Spring Bean实际类型
+
+- 文件各列内容说明
+
+|序号|说明|
+|---|---|
+|1|完整类名|
+|2|字段声明类型（接口类型）|
+|3|字段名|
+|4|Spring Bean实际类型|
+
+## 1.72. Java代码中定义的Spring的包扫描路径
 
 - 文件名
 
@@ -1600,7 +1641,7 @@ spring_scan_package_java
 |3|包扫描路径|
 |4|在Java代码中定义时所在的类名，或在XML中定义时对应的文件路径|
 
-## 1.71. Spring的包扫描路径，在XML文件中定义
+## 1.73. Spring的包扫描路径，在XML文件中定义
 
 - 文件名
 
@@ -1619,7 +1660,7 @@ spring_scan_package_xml
 |3|包扫描路径|
 |4|在Java代码中定义时所在的类名，或在XML中定义时对应的文件路径|
 
-## 1.72. Spring定时任务信息，在Java代码中通过注解定义
+## 1.74. Spring定时任务信息，在Java代码中通过注解定义
 
 - 文件名
 
@@ -1643,7 +1684,7 @@ spring_task_java
 |8|方法返回类型，包含数组标志|
 |9|在Java代码中定义时所在的类名，或在XML中定义时对应的文件路径|
 
-## 1.73. Spring定时任务信息，通过XML定义
+## 1.75. Spring定时任务信息，通过XML定义
 
 - 文件名
 
@@ -1661,7 +1702,7 @@ spring_task_xml
 |2|方法名|
 |3|在Java代码中定义时所在的类名，或在XML中定义时对应的文件路径|
 
-## 1.74. XML文件配置内容
+## 1.76. XML文件配置内容
 
 - 文件名
 
@@ -1687,4 +1728,22 @@ xml_conf
 |10|当前的元素属性名称|
 |11|元素值是否经过BASE64编码，1:是，0:否|
 |12|当前的元素值或元素属性值|
+
+## 1.77. 日志-方法处理耗时
+
+- 文件名
+
+_log_method_spend_time
+
+- 文件说明
+
+记录每个方法的处理耗时，需要通过配置文件 _javacg2_config/config.properties 中的 log.method.spend.time 参数开启
+
+- 文件各列内容说明
+
+|序号|说明|
+|---|---|
+|1|class文件名|
+|2|完整方法（类名+方法名+参数）|
+|3|处理耗时，单位毫秒|
 

@@ -80,6 +80,10 @@ publishing {
     }
     repositories {
         maven {
+            name = 'localDir'
+            url = "${rootProject.projectDir}/build/local-maven-repo"
+        }
+        maven {
             name 'sonatypeRepository'
             url 'https://ossrh-staging-api.central.sonatype.com/service/local/staging/deploy/maven2/'
             credentials {
